@@ -96,6 +96,9 @@ fun LishCleanApp(vm: DupliScanViewModel = viewModel()) {
     // State from ViewModel
     val storageVolumes by vm.storageVolumes.collectAsStateWithLifecycle()
     val targetFolders by vm.targetFolders.collectAsStateWithLifecycle()
+    val scanTargetMode by vm.scanTargetMode.collectAsStateWithLifecycle()
+    val customFolders by vm.customFolders.collectAsStateWithLifecycle()
+    val scanIncludeSubfolders by vm.scanIncludeSubfolders.collectAsStateWithLifecycle()
     val scanMode by vm.scanMode.collectAsStateWithLifecycle()
     val includeHidden by vm.includeHiddenFiles.collectAsStateWithLifecycle()
     val preScanCategory by vm.selectedPreScanCategory.collectAsStateWithLifecycle()
@@ -331,6 +334,9 @@ fun LishCleanApp(vm: DupliScanViewModel = viewModel()) {
                 0 -> HomeScreen(
                     storageVolumes = storageVolumes,
                     targetFolders = targetFolders,
+                    scanTargetMode = scanTargetMode,
+                    customFolders = customFolders,
+                    scanIncludeSubfolders = scanIncludeSubfolders,
                     scanMode = scanMode,
                     includeHiddenFiles = includeHidden,
                     selectedCategory = preScanCategory,
@@ -339,6 +345,11 @@ fun LishCleanApp(vm: DupliScanViewModel = viewModel()) {
                     onToggleHiddenFiles = { vm.toggleIncludeHiddenFiles() },
                     onSetCategory = { vm.setPreScanCategory(it) },
                     onToggleFolderTarget = { vm.toggleFolderTarget(it) },
+                    onSetScanTargetMode = { vm.setScanTargetMode(it) },
+                    onSetCustomFolders = { vm.setCustomFolders(it) },
+                    onRemoveCustomFolder = { vm.removeCustomFolder(it) },
+                    onClearCustomFolders = { vm.clearCustomFolders() },
+                    onSetScanIncludeSubfolders = { vm.setScanIncludeSubfolders(it) },
                     onSelectAllStorage = { vm.selectAllStorageVolumes() },
                     onSelectInternalOnly = { vm.selectInternalOnly() },
                     onSelectExternalOnly = { vm.selectExternalOnly() },

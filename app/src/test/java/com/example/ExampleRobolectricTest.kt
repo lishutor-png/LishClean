@@ -176,4 +176,61 @@ class ExampleRobolectricTest {
         assertEquals(fileA.name, completed.groups.first().items.first().name)
         assertTrue(completed.groups.first().items.any { it.path == fileB.absolutePath })
     }
+
+    @Test
+    fun nonRecursiveScan_scansOnlyDirectFilesInSelectedFolder() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val baseDir = File(context.filesDir, "test_non_recursive").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val nestedDir = File(baseDir, "SubfolderDalam").apply { mkdirs() }
+
+        val content = "Duplicate payload for direct-only vs nested subfolder scan test"
+        val directFile1 = File(baseDir, "direct_1.txt").apply { writeText(content) }
+        val directFile2 = File(baseDir, "direct_2.txt").apply { writeText(content) }
+        val nestedFile = File(nestedDir, "nested_copy.txt").apply { writeText(content) }
+
+        val completedEvent = DuplicateScannerEngine.scanFolders(
+            targetFolders = listOf(baseDir.absolutePath),
+            scanMode = ScanMode.HASH_SHA256,
+            includeHiddenFiles = true,
+            recursive = false
+        ).last()
+
+        assertTrue(completedEvent is ScanProgressEvent.Completed)
+        val completed = completedEvent as ScanProgressEvent.Completed
+        assertEquals(1, completed.groups.size)
+        val foundPaths = completed.groups.flatMap { it.items }.map { it.path }.toSet()
+        assertTrue(foundPaths.contains(directFile1.absolutePath))
+        assertTrue(foundPaths.contains(directFile2.absolutePath))
+        assertFalse("Nested subfolder file should be skipped when recursive=false", foundPaths.contains(nestedFile.absolutePath))
+    }
+
+    @Test
+    fun overlappingTargetFolders_deduplicatesCanonicalPaths() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val parentDir = File(context.filesDir, "test_overlap_parent").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val childDir = File(parentDir, "ChildSubfolder").apply { mkdirs() }
+
+        val uniqueFile = File(childDir, "only_one_unique_file.txt").apply {
+            writeText("This unique file must never be reported as a duplicate of itself!")
+        }
+
+        val completedEvent = DuplicateScannerEngine.scanFolders(
+            targetFolders = listOf(parentDir.absolutePath, childDir.absolutePath),
+            scanMode = ScanMode.HASH_SHA256,
+            includeHiddenFiles = true,
+            recursive = true
+        ).last()
+
+        assertTrue(completedEvent is ScanProgressEvent.Completed)
+        val completed = completedEvent as ScanProgressEvent.Completed
+        assertEquals("Unique file in overlapping parent+child selection must not self-duplicate", 0, completed.groups.size)
+        assertEquals(1, completed.stats.totalFilesDiscovered)
+        assertTrue(uniqueFile.exists())
+    }
 }

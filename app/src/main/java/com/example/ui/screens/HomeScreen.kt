@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SdCard
@@ -65,6 +66,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,12 +88,18 @@ import com.example.model.FileCategory
 import com.example.model.ScanMode
 import com.example.model.ScanStatus
 import com.example.model.StorageVolumeInfo
+import com.example.ui.ScanTargetMode
+import com.example.ui.components.CustomFoldersSection
+import com.example.ui.components.MultiFolderPickerDialog
 import com.example.ui.components.StorageVolumeCard
 
 @Composable
 fun HomeScreen(
     storageVolumes: List<StorageVolumeInfo>,
     targetFolders: List<String>,
+    scanTargetMode: ScanTargetMode,
+    customFolders: List<String>,
+    scanIncludeSubfolders: Boolean,
     scanMode: ScanMode,
     includeHiddenFiles: Boolean,
     selectedCategory: FileCategory,
@@ -98,6 +108,11 @@ fun HomeScreen(
     onToggleHiddenFiles: () -> Unit,
     onSetCategory: (FileCategory) -> Unit,
     onToggleFolderTarget: (String) -> Unit,
+    onSetScanTargetMode: (ScanTargetMode) -> Unit,
+    onSetCustomFolders: (List<String>) -> Unit,
+    onRemoveCustomFolder: (String) -> Unit,
+    onClearCustomFolders: () -> Unit,
+    onSetScanIncludeSubfolders: (Boolean) -> Unit,
     onSelectAllStorage: () -> Unit,
     onSelectInternalOnly: () -> Unit,
     onSelectExternalOnly: () -> Unit,
@@ -110,6 +125,7 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val isScanning = scanStatus !is ScanStatus.Idle && scanStatus !is ScanStatus.Completed && scanStatus !is ScanStatus.Error
+    var showMultiFolderPicker by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -312,7 +328,7 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                         }
-                        IconButton(onClick = onRefreshStorage, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = onRefreshStorage) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Muat Ulang Penyimpanan",
@@ -321,127 +337,193 @@ fun HomeScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                    // Storage Selection Quick Chips
-                    val isAllSelected = storageVolumes.isNotEmpty() && storageVolumes.all { targetFolders.contains(it.path) }
-                    val isInternalOnly = storageVolumes.isNotEmpty() && targetFolders.all { path ->
-                        storageVolumes.find { it.path == path }?.isRemovable == false
-                    } && targetFolders.isNotEmpty() && !isAllSelected
-                    val isExternalOnly = storageVolumes.isNotEmpty() && targetFolders.all { path ->
-                        storageVolumes.find { it.path == path }?.isRemovable == true
-                    } && targetFolders.isNotEmpty() && !isAllSelected
-
+                    // Target Mode Switcher: Seluruh Memori vs Folder & Subfolder Khusus
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         item {
                             FilterChip(
-                                selected = isAllSelected,
-                                onClick = onSelectAllStorage,
-                                label = { Text("Semua (Internal + SD)", fontSize = 12.sp) },
+                                selected = scanTargetMode == ScanTargetMode.FULL_STORAGE,
+                                onClick = { onSetScanTargetMode(ScanTargetMode.FULL_STORAGE) },
+                                label = { Text("Seluruh Memori", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
                                 leadingIcon = {
                                     Icon(Icons.Default.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
                                 },
-                                modifier = Modifier.testTag("filter_storage_all")
+                                modifier = Modifier.testTag("target_mode_full_storage")
                             )
                         }
                         item {
                             FilterChip(
-                                selected = isInternalOnly,
-                                onClick = onSelectInternalOnly,
-                                label = { Text("Hanya Internal", fontSize = 12.sp) },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Smartphone, contentDescription = null, modifier = Modifier.size(16.dp))
+                                selected = scanTargetMode == ScanTargetMode.CUSTOM_FOLDERS,
+                                onClick = { onSetScanTargetMode(ScanTargetMode.CUSTOM_FOLDERS) },
+                                label = {
+                                    val countLabel = if (customFolders.isNotEmpty()) " (${customFolders.size})" else ""
+                                    Text("Folder & Subfolder Khusus$countLabel", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 },
-                                modifier = Modifier.testTag("filter_storage_internal")
-                            )
-                        }
-                        item {
-                            FilterChip(
-                                selected = isExternalOnly,
-                                onClick = onSelectExternalOnly,
-                                label = { Text("Hanya Eksternal", fontSize = 12.sp) },
                                 leadingIcon = {
-                                    Icon(Icons.Default.SdCard, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                                 },
-                                modifier = Modifier.testTag("filter_storage_external")
+                                modifier = Modifier.testTag("target_mode_custom_folders")
                             )
                         }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    if (storageVolumes.isEmpty()) {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        ) {
-                            Text(
-                                text = "Memeriksa media penyimpanan internal & eksternal...",
-                                modifier = Modifier.padding(16.dp),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
+                    if (scanTargetMode == ScanTargetMode.CUSTOM_FOLDERS) {
+                        CustomFoldersSection(
+                            selectedFolders = customFolders,
+                            includeSubfolders = scanIncludeSubfolders,
+                            onOpenPicker = { showMultiFolderPicker = true },
+                            onRemoveFolder = onRemoveCustomFolder,
+                            onClearAll = onClearCustomFolders,
+                            onToggleIncludeSubfolders = onSetScanIncludeSubfolders
+                        )
                     } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            storageVolumes.forEach { volume ->
-                                StorageVolumeCard(
-                                    volume = volume,
-                                    isSelected = targetFolders.contains(volume.path),
-                                    onToggle = { onToggleFolderTarget(volume.path) }
+                        // Storage Selection Quick Chips
+                        val isAllSelected = storageVolumes.isNotEmpty() && storageVolumes.all { targetFolders.contains(it.path) }
+                        val isInternalOnly = storageVolumes.isNotEmpty() && targetFolders.all { path ->
+                            storageVolumes.find { it.path == path }?.isRemovable == false
+                        } && targetFolders.isNotEmpty() && !isAllSelected
+                        val isExternalOnly = storageVolumes.isNotEmpty() && targetFolders.all { path ->
+                            storageVolumes.find { it.path == path }?.isRemovable == true
+                        } && targetFolders.isNotEmpty() && !isAllSelected
+
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            item {
+                                FilterChip(
+                                    selected = isAllSelected,
+                                    onClick = onSelectAllStorage,
+                                    label = { Text("Semua (Internal + SD)", fontSize = 12.sp) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    modifier = Modifier.testTag("filter_storage_all")
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = isInternalOnly,
+                                    onClick = onSelectInternalOnly,
+                                    label = { Text("Hanya Internal", fontSize = 12.sp) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Smartphone, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    modifier = Modifier.testTag("filter_storage_internal")
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = isExternalOnly,
+                                    onClick = onSelectExternalOnly,
+                                    label = { Text("Hanya Eksternal", fontSize = 12.sp) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.SdCard, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    modifier = Modifier.testTag("filter_storage_external")
                                 )
                             }
                         }
 
-                        // Status banner if no physical external SD card is detected
-                        val hasExternal = storageVolumes.any { it.isRemovable }
-                        if (!hasExternal) {
-                            Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        if (storageVolumes.isEmpty()) {
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-                                border = CardDefaults.outlinedCardBorder()
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                Text(
+                                    text = "Memeriksa media penyimpanan internal & eksternal...",
+                                    modifier = Modifier.padding(16.dp),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                storageVolumes.forEach { volume ->
+                                    StorageVolumeCard(
+                                        volume = volume,
+                                        isSelected = targetFolders.contains(volume.path),
+                                        onToggle = { onToggleFolderTarget(volume.path) }
+                                    )
+                                }
+                            }
+
+                            // Status banner if no physical external SD card is detected
+                            val hasExternal = storageVolumes.any { it.isRemovable }
+                            if (!hasExternal) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                                    border = CardDefaults.outlinedCardBorder()
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        Icon(
-                                            imageVector = Icons.Default.SdCard,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.secondary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column {
-                                            Text(
-                                                text = "Kartu SD Fisik Belum Terdeteksi",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                            Text(
-                                                text = "Pasang MicroSD/USB OTG atau gunakan simulasi uji untuk mengetes.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontSize = 11.sp
-                                            )
-                                        }
-                                    }
-                                    OutlinedButton(
-                                        onClick = onGenerateSimulatedExternal,
-                                        modifier = Modifier.testTag("test_sdcard_btn")
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text("Uji SD Card", fontSize = 12.sp)
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Icon(
+                                                imageVector = Icons.Default.SdCard,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Column {
+                                                Text(
+                                                    text = "Kartu SD Fisik Belum Terdeteksi",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    text = "Pasang MicroSD/USB OTG atau gunakan simulasi uji untuk mengetes.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                        }
+                                        OutlinedButton(
+                                            onClick = onGenerateSimulatedExternal,
+                                            modifier = Modifier.testTag("test_sdcard_btn")
+                                        ) {
+                                            Text("Uji SD Card", fontSize = 12.sp)
+                                        }
                                     }
                                 }
                             }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedButton(
+                            onClick = {
+                                onSetScanTargetMode(ScanTargetMode.CUSTOM_FOLDERS)
+                                showMultiFolderPicker = true
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("shortcut_custom_folders_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Ingin lebih cepat? Pilih Folder & Subfolder Khusus", fontSize = 12.sp)
                         }
                     }
                 }
@@ -631,8 +713,28 @@ fun HomeScreen(
 
             // Main Primary Scan CTA Button
             item {
+                val isCustomMode = scanTargetMode == ScanTargetMode.CUSTOM_FOLDERS
+                val activeCount = if (isCustomMode) customFolders.size else targetFolders.size
+                val canStart = if (isCustomMode) customFolders.isNotEmpty() else targetFolders.isNotEmpty()
+                val ctaLabel = when {
+                    isCustomMode && customFolders.isEmpty() -> "Pilih Folder Khusus Terlebih Dahulu"
+                    isCustomMode && selectedCategory == FileCategory.ALL -> "Mulai Pindai ($activeCount Folder Khusus)"
+                    isCustomMode -> "Pindai ${selectedCategory.shortName} ($activeCount Folder Khusus)"
+                    selectedCategory == FileCategory.ALL && activeCount > 0 -> "Mulai Pindai Semua Duplikat ($activeCount Memori)"
+                    selectedCategory == FileCategory.ALL -> "Mulai Pindai Semua Duplikat"
+                    activeCount > 0 -> "Pindai Duplikat: ${selectedCategory.displayName} ($activeCount Memori)"
+                    else -> "Pindai Duplikat: ${selectedCategory.displayName}"
+                }
+
                 Button(
-                    onClick = onStartScan,
+                    onClick = {
+                        if (isCustomMode && customFolders.isEmpty()) {
+                            showMultiFolderPicker = true
+                        } else {
+                            onStartScan()
+                        }
+                    },
+                    enabled = canStart || isCustomMode,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
@@ -644,21 +746,17 @@ fun HomeScreen(
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Search,
+                        imageVector = if (isCustomMode && customFolders.isEmpty()) Icons.Default.FolderOpen else Icons.Default.Search,
                         contentDescription = null,
                         modifier = Modifier.size(24.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
-                    val locationCountText = when {
-                        targetFolders.size > 1 -> " (${targetFolders.size} Memori)"
-                        targetFolders.isNotEmpty() -> " (${targetFolders.size} Memori)"
-                        else -> ""
-                    }
                     Text(
-                        text = if (selectedCategory == FileCategory.ALL) "Mulai Pindai Semua Duplikat$locationCountText"
-                        else "Pindai Duplikat: ${selectedCategory.displayName}$locationCountText",
+                        text = ctaLabel,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -806,6 +904,19 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (showMultiFolderPicker) {
+        MultiFolderPickerDialog(
+            initialSelectedPaths = customFolders,
+            storageVolumes = storageVolumes,
+            includeHiddenDefault = includeHiddenFiles,
+            onConfirmSelection = { paths ->
+                onSetCustomFolders(paths)
+                showMultiFolderPicker = false
+            },
+            onDismiss = { showMultiFolderPicker = false }
+        )
     }
 }
 

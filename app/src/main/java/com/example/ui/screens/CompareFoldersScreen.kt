@@ -47,8 +47,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,12 +96,16 @@ fun CompareFoldersScreen(
     var showPickerForA by remember { mutableStateOf(false) }
     var showPickerForB by remember { mutableStateOf(false) }
 
-    // Folder info calculations
-    val infoA = remember(folderA) {
-        folderA?.let { StorageDetector.getFolderQuickInfo(File(it)) }
+    // Folder info calculations off the UI thread
+    val infoA by produceState<StorageDetector.FolderQuickInfo?>(initialValue = null, key1 = folderA) {
+        value = if (folderA != null) {
+            withContext(Dispatchers.IO) { StorageDetector.getFolderQuickInfo(File(folderA)) }
+        } else null
     }
-    val infoB = remember(folderB) {
-        folderB?.let { StorageDetector.getFolderQuickInfo(File(it)) }
+    val infoB by produceState<StorageDetector.FolderQuickInfo?>(initialValue = null, key1 = folderB) {
+        value = if (folderB != null) {
+            withContext(Dispatchers.IO) { StorageDetector.getFolderQuickInfo(File(folderB)) }
+        } else null
     }
 
     LazyColumn(
@@ -195,9 +202,9 @@ fun CompareFoldersScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (infoA != null) {
+                                    infoA?.let { info ->
                                         Text(
-                                            text = "${infoA.totalFiles} file • ${DuplicateItem.formatFileSize(infoA.totalSize)} • ${infoA.subfolderCount} subfolder",
+                                            text = "${info.totalFiles} file • ${DuplicateItem.formatFileSize(info.totalSize)} • ${info.subfolderCount} subfolder",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary,
                                             fontWeight = FontWeight.Medium,
@@ -220,12 +227,11 @@ fun CompareFoldersScreen(
                         OutlinedButton(
                             onClick = onSwapFolders,
                             shape = CircleShape,
-                            modifier = Modifier.height(34.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                         ) {
-                            Icon(imageVector = Icons.Default.SwapVert, contentDescription = "Tukar Folder", modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Tukar Posisi (A ⇄ B)", fontSize = 11.sp)
+                            Icon(imageVector = Icons.Default.SwapVert, contentDescription = "Tukar Folder", modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Tukar Posisi (A ⇄ B)", fontSize = 12.sp)
                         }
                     }
 
@@ -296,9 +302,9 @@ fun CompareFoldersScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (infoB != null) {
+                                    infoB?.let { info ->
                                         Text(
-                                            text = "${infoB.totalFiles} file • ${DuplicateItem.formatFileSize(infoB.totalSize)} • ${infoB.subfolderCount} subfolder",
+                                            text = "${info.totalFiles} file • ${DuplicateItem.formatFileSize(info.totalSize)} • ${info.subfolderCount} subfolder",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.secondary,
                                             fontWeight = FontWeight.Medium,

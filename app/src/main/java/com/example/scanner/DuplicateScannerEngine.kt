@@ -26,33 +26,54 @@ object DuplicateScannerEngine {
         includeHiddenFiles: Boolean = true,
         categoryFilter: FileCategory = FileCategory.ALL,
         minFileSizeBytes: Long = 1L,
-        externalStoragePaths: List<String> = emptyList()
+        externalStoragePaths: List<String> = emptyList(),
+        recursive: Boolean = true
     ): Flow<ScanProgressEvent> = flow {
         val startTime = System.currentTimeMillis()
         try {
             emit(ScanProgressEvent.Status(ScanStatus.DiscoveringFiles("Menyiapkan pemindaian...", 0)))
 
             val allCandidateFiles = mutableListOf<File>()
+            val seenCanonicalPaths = HashSet<String>()
             var scannedDirsCount = 0
 
-            // 1. Recursive file discovery
-            for (folderPath in targetFolders) {
-                val root = File(folderPath)
-                if (!root.exists()) continue
+            // 1. File discovery (recursive or direct-only based on user choice)
+            val uniqueTargets = targetFolders
+                .mapNotNull { path ->
+                    val f = File(path)
+                    if (f.exists() && f.isDirectory) f else null
+                }
+                .distinctBy { canonicalKey(it) }
 
-                discoverFilesRecursively(
-                    dir = root,
-                    includeHidden = includeHiddenFiles,
-                    minSizeBytes = minFileSizeBytes,
-                    categoryFilter = categoryFilter,
-                    onProgress = { currentDir, count ->
-                        scannedDirsCount++
-                        if (scannedDirsCount % 10 == 0) {
-                            emit(ScanProgressEvent.Status(ScanStatus.DiscoveringFiles(currentDir, allCandidateFiles.size + count)))
-                        }
-                    },
-                    accumulator = allCandidateFiles
-                )
+            for (root in uniqueTargets) {
+                if (!coroutineContext.isActive) break
+
+                if (recursive) {
+                    discoverFilesRecursively(
+                        dir = root,
+                        includeHidden = includeHiddenFiles,
+                        minSizeBytes = minFileSizeBytes,
+                        categoryFilter = categoryFilter,
+                        onProgress = { currentDir, count ->
+                            scannedDirsCount++
+                            if (scannedDirsCount % 10 == 0) {
+                                emit(ScanProgressEvent.Status(ScanStatus.DiscoveringFiles(currentDir, count)))
+                            }
+                        },
+                        accumulator = allCandidateFiles,
+                        seenCanonicalPaths = seenCanonicalPaths
+                    )
+                } else {
+                    emit(ScanProgressEvent.Status(ScanStatus.DiscoveringFiles(root.name.ifEmpty { root.absolutePath }, allCandidateFiles.size)))
+                    discoverDirectFiles(
+                        dir = root,
+                        includeHidden = includeHiddenFiles,
+                        minSizeBytes = minFileSizeBytes,
+                        categoryFilter = categoryFilter,
+                        accumulator = allCandidateFiles,
+                        seenCanonicalPaths = seenCanonicalPaths
+                    )
+                }
             }
 
             val totalDiscovered = allCandidateFiles.size
@@ -266,25 +287,19 @@ object DuplicateScannerEngine {
 
             val filesA = mutableListOf<File>()
             val filesB = mutableListOf<File>()
+            val seenA = HashSet<String>()
+            val seenB = HashSet<String>()
 
             if (recursive) {
                 discoverFilesRecursively(dirA, includeHiddenFiles, 1L, categoryFilter, { d, c ->
-                    emit(ScanProgressEvent.Status(ScanStatus.DiscoveringFiles("Folder A: $d", filesA.size + c)))
-                }, filesA)
+                    emit(ScanProgressEvent.Status(ScanStatus.DiscoveringFiles("Folder A: $d", c)))
+                }, filesA, seenA)
                 discoverFilesRecursively(dirB, includeHiddenFiles, 1L, categoryFilter, { d, c ->
-                    emit(ScanProgressEvent.Status(ScanStatus.DiscoveringFiles("Folder B: $d", filesB.size + c)))
-                }, filesB)
+                    emit(ScanProgressEvent.Status(ScanStatus.DiscoveringFiles("Folder B: $d", c)))
+                }, filesB, seenB)
             } else {
-                dirA.listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { f ->
-                    if (categoryFilter == FileCategory.ALL || FileCategory.fromExtension(f.extension) == categoryFilter) {
-                        filesA.add(f)
-                    }
-                }
-                dirB.listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { f ->
-                    if (categoryFilter == FileCategory.ALL || FileCategory.fromExtension(f.extension) == categoryFilter) {
-                        filesB.add(f)
-                    }
-                }
+                discoverDirectFiles(dirA, includeHiddenFiles, 1L, categoryFilter, filesA, seenA)
+                discoverDirectFiles(dirB, includeHiddenFiles, 1L, categoryFilter, filesB, seenB)
             }
 
             if (filesA.isEmpty() || filesB.isEmpty()) {
@@ -397,13 +412,52 @@ object DuplicateScannerEngine {
         return false
     }
 
+    private fun canonicalKey(file: File): String {
+        return try {
+            file.canonicalPath
+        } catch (_: Exception) {
+            file.absolutePath
+        }
+    }
+
+    private fun discoverDirectFiles(
+        dir: File,
+        includeHidden: Boolean,
+        minSizeBytes: Long,
+        categoryFilter: FileCategory,
+        accumulator: MutableList<File>,
+        seenCanonicalPaths: MutableSet<String>
+    ) {
+        if (!dir.exists()) return
+        val files = try {
+            dir.listFiles()
+        } catch (_: Exception) {
+            null
+        } ?: return
+
+        for (f in files) {
+            if (!f.isFile) continue
+            if (!includeHidden && f.name.startsWith(".") && (f.name.equals(".nomedia", true) || f.name.equals(".DS_Store", true))) {
+                continue
+            }
+            if (f.length() >= minSizeBytes) {
+                if (categoryFilter == FileCategory.ALL || FileCategory.fromExtension(f.extension) == categoryFilter) {
+                    if (seenCanonicalPaths.add(canonicalKey(f))) {
+                        accumulator.add(f)
+                    }
+                }
+            }
+        }
+    }
+
     private suspend fun discoverFilesRecursively(
         dir: File,
         includeHidden: Boolean,
         minSizeBytes: Long,
         categoryFilter: FileCategory,
         onProgress: suspend (String, Int) -> Unit,
-        accumulator: MutableList<File>
+        accumulator: MutableList<File>,
+        seenCanonicalPaths: MutableSet<String>
     ) {
         if (!coroutineContext.isActive || !dir.exists()) return
 
@@ -422,14 +476,16 @@ object DuplicateScannerEngine {
                     continue
                 }
                 onProgress(folderName, accumulator.size)
-                discoverFilesRecursively(f, includeHidden, minSizeBytes, categoryFilter, onProgress, accumulator)
+                discoverFilesRecursively(f, includeHidden, minSizeBytes, categoryFilter, onProgress, accumulator, seenCanonicalPaths)
             } else if (f.isFile) {
                 if (!includeHidden && f.name.startsWith(".") && (f.name.equals(".nomedia", true) || f.name.equals(".DS_Store", true))) {
                     continue
                 }
                 if (f.length() >= minSizeBytes) {
                     if (categoryFilter == FileCategory.ALL || FileCategory.fromExtension(f.extension) == categoryFilter) {
-                        accumulator.add(f)
+                        if (seenCanonicalPaths.add(canonicalKey(f))) {
+                            accumulator.add(f)
+                        }
                     }
                 }
             }

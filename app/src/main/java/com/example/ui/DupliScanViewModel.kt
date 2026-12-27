@@ -42,6 +42,11 @@ enum class StorageLocationFilter(val title: String) {
     EXTERNAL("Memori Eksternal (SD/USB)")
 }
 
+enum class ScanTargetMode(val title: String) {
+    FULL_STORAGE("Seluruh Memori"),
+    CUSTOM_FOLDERS("Folder & Subfolder Khusus")
+}
+
 class DupliScanViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = DuplicateRepository(application)
@@ -52,6 +57,15 @@ class DupliScanViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _targetFolders = MutableStateFlow<List<String>>(emptyList())
     val targetFolders: StateFlow<List<String>> = _targetFolders.asStateFlow()
+
+    private val _scanTargetMode = MutableStateFlow(ScanTargetMode.FULL_STORAGE)
+    val scanTargetMode: StateFlow<ScanTargetMode> = _scanTargetMode.asStateFlow()
+
+    private val _customFolders = MutableStateFlow<List<String>>(emptyList())
+    val customFolders: StateFlow<List<String>> = _customFolders.asStateFlow()
+
+    private val _scanIncludeSubfolders = MutableStateFlow(true)
+    val scanIncludeSubfolders: StateFlow<Boolean> = _scanIncludeSubfolders.asStateFlow()
 
     // Pre-Scan settings
     private val _scanMode = MutableStateFlow(ScanMode.HASH_SHA256)
@@ -201,6 +215,56 @@ class DupliScanViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun canonicalPathKey(path: String): String {
+        return try {
+            File(path).canonicalPath
+        } catch (_: Exception) {
+            File(path).absolutePath
+        }
+    }
+
+    fun setScanTargetMode(mode: ScanTargetMode) {
+        _scanTargetMode.value = mode
+    }
+
+    fun setCustomFolders(paths: List<String>) {
+        val unique = paths
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { canonicalPathKey(it) }
+        _customFolders.value = unique
+        if (unique.isNotEmpty()) {
+            _scanTargetMode.value = ScanTargetMode.CUSTOM_FOLDERS
+            _userMessage.value = "${unique.size} folder/subfolder khusus dipilih untuk dipindai."
+        }
+    }
+
+    fun addCustomFolder(path: String) {
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) return
+        val key = canonicalPathKey(trimmed)
+        _customFolders.update { current ->
+            if (current.any { canonicalPathKey(it) == key }) current else current + trimmed
+        }
+        _scanTargetMode.value = ScanTargetMode.CUSTOM_FOLDERS
+    }
+
+    fun removeCustomFolder(path: String) {
+        val key = canonicalPathKey(path)
+        _customFolders.update { current ->
+            current.filterNot { canonicalPathKey(it) == key }
+        }
+    }
+
+    fun clearCustomFolders() {
+        _customFolders.value = emptyList()
+        _userMessage.value = "Daftar folder khusus dikosongkan."
+    }
+
+    fun setScanIncludeSubfolders(include: Boolean) {
+        _scanIncludeSubfolders.value = include
+    }
+
     fun setCompareFolders(folderA: String?, folderB: String?) {
         _compareFolderA.value = folderA
         _compareFolderB.value = folderB
@@ -288,9 +352,16 @@ class DupliScanViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun startScan() {
-        val targets = _targetFolders.value
+        val isCustomMode = _scanTargetMode.value == ScanTargetMode.CUSTOM_FOLDERS
+        val targets = if (isCustomMode) _customFolders.value else _targetFolders.value
+        val recursive = if (isCustomMode) _scanIncludeSubfolders.value else true
+
         if (targets.isEmpty()) {
-            _userMessage.value = "Pilih setidaknya satu lokasi penyimpanan!"
+            _userMessage.value = if (isCustomMode) {
+                "Pilih minimal satu folder atau subfolder khusus terlebih dahulu!"
+            } else {
+                "Pilih setidaknya satu lokasi penyimpanan!"
+            }
             return
         }
 
@@ -309,7 +380,8 @@ class DupliScanViewModel(application: Application) : AndroidViewModel(applicatio
                     scanMode = _scanMode.value,
                     includeHiddenFiles = _includeHiddenFiles.value,
                     categoryFilter = _selectedPreScanCategory.value,
-                    externalStoragePaths = externalRoots
+                    externalStoragePaths = externalRoots,
+                    recursive = recursive
                 ).collect { event ->
                     when (event) {
                         is ScanProgressEvent.Status -> {
@@ -348,6 +420,7 @@ class DupliScanViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _scanStatus.value = ScanStatus.DiscoveringFiles("Membuat file sampel pengujian...", 0)
             val path = SampleDataGenerator.generateSampleDuplicates(getApplication())
+            _scanTargetMode.value = ScanTargetMode.FULL_STORAGE
             _targetFolders.value = listOf(path)
             _userMessage.value = "Berhasil membuat file sampel di memori internal!"
             startScan()
@@ -363,12 +436,13 @@ class DupliScanViewModel(application: Application) : AndroidViewModel(applicatio
             _scanStatus.value = ScanStatus.DiscoveringFiles("Membuat simulasi memori eksternal (SD Card)...", 0)
             val internalPath = SampleDataGenerator.generateSampleDuplicates(getApplication())
             val externalPath = StorageDetector.createSimulatedExternalStorage(getApplication())
-            
+
             // Refresh detected storage volumes to pick up simulated SD Card
             val volumes = StorageDetector.detectStorageVolumes(getApplication())
             _storageVolumes.value = volumes
-            
+
             // Scan both internal and external sample directories
+            _scanTargetMode.value = ScanTargetMode.FULL_STORAGE
             _targetFolders.value = listOf(internalPath, externalPath)
             _userMessage.value = "Simulasi Kartu SD siap! Memindai memori internal & eksternal..."
             startScan()

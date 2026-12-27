@@ -384,6 +384,46 @@ object StorageDetector {
         val subfolderCount: Int
     )
 
+    data class SubfolderEntry(
+        val file: File,
+        val name: String,
+        val path: String,
+        val childCount: Int,
+        val isDotFolder: Boolean
+    )
+
+    fun listSubfolders(dir: File, showHidden: Boolean = true): List<SubfolderEntry> {
+        if (!dir.exists() || !dir.isDirectory) return emptyList()
+        return try {
+            val entries = dir.listFiles() ?: return emptyList()
+            entries
+                .filter { f ->
+                    f.isDirectory &&
+                        f.name != ".git" &&
+                        f.name != ".gradle" &&
+                        f.name != ".idea" &&
+                        (showHidden || !f.name.startsWith("."))
+                }
+                .map { folder ->
+                    val count = try {
+                        folder.list()?.size ?: 0
+                    } catch (_: Exception) {
+                        0
+                    }
+                    SubfolderEntry(
+                        file = folder,
+                        name = folder.name,
+                        path = folder.absolutePath,
+                        childCount = count,
+                        isDotFolder = folder.name.startsWith(".")
+                    )
+                }
+                .sortedWith(compareBy<SubfolderEntry> { it.isDotFolder }.thenBy { it.name.lowercase() })
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     fun getFolderQuickInfo(folder: File): FolderQuickInfo {
         var files = 0
         var size = 0L

@@ -32,13 +32,17 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.SdCard
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -68,6 +72,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.example.model.StorageVolumeInfo
 import com.example.scanner.StorageDetector
+import com.example.scanner.StorageDetector.SubfolderEntry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
@@ -93,6 +100,14 @@ fun SpecificFolderPickerDialog(
 
     var manualInputMode by remember { mutableStateOf(false) }
     var manualPathText by remember { mutableStateOf(currentPath) }
+    var isManualPathValid by remember { mutableStateOf(true) }
+    var showHidden by remember { mutableStateOf(true) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    var isLoadingSubfolders by remember { mutableStateOf(true) }
+    var isValidDir by remember { mutableStateOf(true) }
+    var parentPath by remember { mutableStateOf<String?>(null) }
+    var subfolders by remember { mutableStateOf<List<SubfolderEntry>>(emptyList()) }
 
     // SAF System Folder Launcher
     val safLauncher = rememberLauncherForActivityResult(
@@ -103,25 +118,40 @@ fun SpecificFolderPickerDialog(
             if (resolved != null && File(resolved).exists()) {
                 currentPath = resolved
                 manualPathText = resolved
+                searchQuery = ""
             }
         }
     }
 
     val currentDir = remember(currentPath) { File(currentPath) }
-    val isValidDir = remember(currentDir) { currentDir.exists() && currentDir.isDirectory }
 
-    // List of subdirectories in current directory
-    val subfolders = remember(currentPath) {
-        if (!isValidDir) emptyList()
-        else {
-            try {
-                currentDir.listFiles { file -> file.isDirectory && !file.name.startsWith(".git") }
-                    ?.sortedBy { it.name.lowercase() }
-                    ?.toList() ?: emptyList()
-            } catch (_: Exception) {
-                emptyList()
-            }
+    LaunchedEffect(currentPath, showHidden) {
+        isLoadingSubfolders = true
+        val loaded = withContext(Dispatchers.IO) {
+            val dir = File(currentPath)
+            val valid = dir.exists() && dir.isDirectory
+            val parent = dir.parentFile?.takeIf { it.exists() && it.absolutePath != "/" }?.absolutePath
+            val items = if (valid) StorageDetector.listSubfolders(dir, showHidden) else emptyList()
+            Triple(valid, parent, items)
         }
+        isValidDir = loaded.first
+        parentPath = loaded.second
+        subfolders = loaded.third
+        isLoadingSubfolders = false
+    }
+
+    LaunchedEffect(manualPathText, manualInputMode) {
+        if (!manualInputMode) return@LaunchedEffect
+        val valid = withContext(Dispatchers.IO) {
+            val testF = File(manualPathText.trim())
+            testF.exists() && testF.isDirectory
+        }
+        isManualPathValid = valid
+    }
+
+    val filteredSubfolders = remember(subfolders, searchQuery) {
+        if (searchQuery.isBlank()) subfolders
+        else subfolders.filter { it.name.contains(searchQuery.trim(), ignoreCase = true) }
     }
 
     // Common shortcuts
@@ -224,15 +254,15 @@ fun SpecificFolderPickerDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // Up Button
-                        val parentFile = currentDir.parentFile
                         IconButton(
                             onClick = {
-                                if (parentFile != null && parentFile.exists()) {
-                                    currentPath = parentFile.absolutePath
-                                    manualPathText = parentFile.absolutePath
+                                parentPath?.let { p ->
+                                    currentPath = p
+                                    manualPathText = p
+                                    searchQuery = ""
                                 }
                             },
-                            enabled = parentFile != null && parentFile.exists() && parentFile.absolutePath != "/"
+                            enabled = parentPath != null
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -290,8 +320,7 @@ fun SpecificFolderPickerDialog(
                             .testTag("manual_folder_path_input"),
                         singleLine = true,
                         supportingText = {
-                            val f = File(manualPathText.trim())
-                            if (f.exists() && f.isDirectory) {
+                            if (isManualPathValid) {
                                 Text("✓ Folder valid ditemukan", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
                             } else {
                                 Text("✗ Folder tidak ditemukan", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
@@ -300,9 +329,47 @@ fun SpecificFolderPickerDialog(
                     )
                 }
 
+                // Search & Dot-folder toggle row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Cari subfolder...", fontSize = 12.sp) },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(imageVector = Icons.Default.Clear, contentDescription = "Hapus pencarian")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    FilterChip(
+                        selected = showHidden,
+                        onClick = { showHidden = !showHidden },
+                        label = { Text(".folder", fontSize = 11.sp) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (showHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                contentDescription = "Tampilkan folder berawalan titik",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                }
+
                 // Subdirectories List
                 Text(
-                    text = "Subfolder di dalam folder ini (${subfolders.size}):",
+                    text = "Subfolder di dalam folder ini (${filteredSubfolders.size}):",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -316,59 +383,92 @@ fun SpecificFolderPickerDialog(
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
                     color = MaterialTheme.colorScheme.surface
                 ) {
-                    if (subfolders.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().height(180.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Tidak ada subfolder lagi di sini.\nAnda dapat langsung memilih folder ini.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                            )
+                    when {
+                        isLoadingSubfolders -> {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(180.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                            }
                         }
-                    } else {
-                        LazyColumn(modifier = Modifier.padding(4.dp)) {
-                            items(subfolders) { folder ->
-                                val childCount = remember(folder) {
-                                    try { folder.listFiles()?.size ?: 0 } catch (_: Exception) { 0 }
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            currentPath = folder.absolutePath
-                                            manualPathText = folder.absolutePath
+                        filteredSubfolders.isEmpty() -> {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(180.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (searchQuery.isNotBlank()) "Subfolder \"$searchQuery\" tidak ditemukan."
+                                    else "Tidak ada subfolder lagi di sini.\nAnda dapat langsung memilih folder ini.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+                        }
+                        else -> {
+                            LazyColumn(modifier = Modifier.padding(4.dp)) {
+                                items(filteredSubfolders, key = { it.path }) { folder ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                currentPath = folder.path
+                                                manualPathText = folder.path
+                                                searchQuery = ""
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Folder,
+                                            contentDescription = null,
+                                            tint = if (folder.isDotFolder) MaterialTheme.colorScheme.tertiary
+                                            else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = folder.name,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (folder.isDotFolder) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .background(MaterialTheme.colorScheme.tertiaryContainer)
+                                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = ".dot",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontSize = 9.sp,
+                                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = "${folder.childCount} item",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 10.sp
+                                            )
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Folder,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = folder.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "$childCount item",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontSize = 10.sp
-                                        )
                                     }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                                 }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                             }
                         }
                     }

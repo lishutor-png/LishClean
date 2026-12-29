@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -751,10 +752,10 @@ fun DuplicateGroupCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Thumbnail or Icon
-                    if (item.category == FileCategory.IMAGES && item.file.exists()) {
+                    if (item.category == FileCategory.IMAGES && (item.contentUriString != null || item.file.exists())) {
                         AsyncImage(
                             model = ImageRequest.Builder(context)
-                                .data(item.file)
+                                .data(item.contentUriString?.let { Uri.parse(it) } ?: item.file)
                                 .crossfade(true)
                                 .build(),
                             contentDescription = item.name,

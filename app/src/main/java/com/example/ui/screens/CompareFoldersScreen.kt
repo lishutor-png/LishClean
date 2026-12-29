@@ -99,12 +99,12 @@ fun CompareFoldersScreen(
     // Folder info calculations off the UI thread
     val infoA by produceState<StorageDetector.FolderQuickInfo?>(initialValue = null, key1 = folderA) {
         value = if (folderA != null) {
-            withContext(Dispatchers.IO) { StorageDetector.getFolderQuickInfo(File(folderA)) }
+            withContext(Dispatchers.IO) { StorageDetector.getFolderQuickInfo(File(folderA), context) }
         } else null
     }
     val infoB by produceState<StorageDetector.FolderQuickInfo?>(initialValue = null, key1 = folderB) {
         value = if (folderB != null) {
-            withContext(Dispatchers.IO) { StorageDetector.getFolderQuickInfo(File(folderB)) }
+            withContext(Dispatchers.IO) { StorageDetector.getFolderQuickInfo(File(folderB), context) }
         } else null
     }
 
@@ -204,9 +204,14 @@ fun CompareFoldersScreen(
                                     )
                                     infoA?.let { info ->
                                         Text(
-                                            text = "${info.totalFiles} file • ${DuplicateItem.formatFileSize(info.totalSize)} • ${info.subfolderCount} subfolder",
+                                            text = if (!info.isReadable) {
+                                                "Isi terkunci izin • Pilih ulang via SAF / Akses Semua File"
+                                            } else {
+                                                val safTag = if (info.usedSaf) " • SAF" else ""
+                                                "${info.totalFiles} file • ${DuplicateItem.formatFileSize(info.totalSize)} • ${info.subfolderCount} subfolder$safTag"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
+                                            color = if (!info.isReadable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                             fontWeight = FontWeight.Medium,
                                             fontSize = 10.sp
                                         )
@@ -304,9 +309,14 @@ fun CompareFoldersScreen(
                                     )
                                     infoB?.let { info ->
                                         Text(
-                                            text = "${info.totalFiles} file • ${DuplicateItem.formatFileSize(info.totalSize)} • ${info.subfolderCount} subfolder",
+                                            text = if (!info.isReadable) {
+                                                "Isi terkunci izin • Pilih ulang via SAF / Akses Semua File"
+                                            } else {
+                                                val safTag = if (info.usedSaf) " • SAF" else ""
+                                                "${info.totalFiles} file • ${DuplicateItem.formatFileSize(info.totalSize)} • ${info.subfolderCount} subfolder$safTag"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.secondary,
+                                            color = if (!info.isReadable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
                                             fontWeight = FontWeight.Medium,
                                             fontSize = 10.sp
                                         )

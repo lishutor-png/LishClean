@@ -381,7 +381,9 @@ object StorageDetector {
     data class FolderQuickInfo(
         val totalFiles: Int,
         val totalSize: Long,
-        val subfolderCount: Int
+        val subfolderCount: Int,
+        val isReadable: Boolean = true,
+        val usedSaf: Boolean = false
     )
 
     data class SubfolderEntry(
@@ -389,58 +391,225 @@ object StorageDetector {
         val name: String,
         val path: String,
         val childCount: Int,
-        val isDotFolder: Boolean
+        val isDotFolder: Boolean,
+        val isReadable: Boolean = true
     )
 
-    fun listSubfolders(dir: File, showHidden: Boolean = true): List<SubfolderEntry> {
-        if (!dir.exists() || !dir.isDirectory) return emptyList()
-        return try {
-            val entries = dir.listFiles() ?: return emptyList()
-            entries
-                .filter { f ->
-                    f.isDirectory &&
-                        f.name != ".git" &&
-                        f.name != ".gradle" &&
-                        f.name != ".idea" &&
-                        (showHidden || !f.name.startsWith("."))
-                }
-                .map { folder ->
-                    val count = try {
-                        folder.list()?.size ?: 0
-                    } catch (_: Exception) {
-                        0
-                    }
-                    SubfolderEntry(
-                        file = folder,
-                        name = folder.name,
-                        path = folder.absolutePath,
-                        childCount = count,
-                        isDotFolder = folder.name.startsWith(".")
-                    )
-                }
-                .sortedWith(compareBy<SubfolderEntry> { it.isDotFolder }.thenBy { it.name.lowercase() })
+    data class FilePreviewEntry(
+        val name: String,
+        val path: String,
+        val sizeBytes: Long,
+        val isDotFile: Boolean
+    )
+
+    data class DirectoryContentsResult(
+        val subfolders: List<SubfolderEntry>,
+        val files: List<FilePreviewEntry>,
+        val isReadable: Boolean,
+        val usedSaf: Boolean,
+        val totalFileCount: Int,
+        val totalFileSize: Long
+    )
+
+    private val skippedDevFolders = setOf(".git", ".gradle", ".idea", "node_modules")
+
+    /**
+     * Lists directory entries using java.io.File.listFiles(), falling back to
+     * java.nio.file.Files.newDirectoryStream() on API 26+ for OEM/FUSE quirks on dot folders.
+     * Returns null when the directory genuinely cannot be read (e.g., permission denied).
+     */
+    fun listFilesSafely(dir: File): List<File>? {
+        if (!dir.exists() || !dir.isDirectory) return null
+        val directResult = try {
+            dir.listFiles()?.toList()
         } catch (_: Exception) {
-            emptyList()
+            null
         }
+        if (directResult != null && directResult.isNotEmpty()) {
+            return directResult
+        }
+
+        // Fallback via NIO DirectoryStream (handles certain dot-folder/FUSE edge cases on Android 8+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nioResult = try {
+                val list = mutableListOf<File>()
+                java.nio.file.Files.newDirectoryStream(dir.toPath()).use { stream ->
+                    for (entry in stream) {
+                        list.add(entry.toFile())
+                    }
+                }
+                list
+            } catch (_: Exception) {
+                null
+            }
+            if (nioResult != null && (nioResult.isNotEmpty() || directResult == null)) {
+                return nioResult
+            }
+        }
+
+        return directResult
     }
 
-    fun getFolderQuickInfo(folder: File): FolderQuickInfo {
+    /**
+     * Reads both subfolders and files inside [dir], transparently falling back to
+     * persisted SAF OpenDocumentTree grants if raw File access is denied or empty on a dot folder.
+     */
+    fun readDirectoryContents(
+        context: Context?,
+        dir: File,
+        showHidden: Boolean = true
+    ): DirectoryContentsResult {
+        val rawEntries = listFilesSafely(dir)
+
+        // If raw file listing failed OR returned empty while SAF explicitly covers this path, try SAF
+        if (context != null && (rawEntries == null || rawEntries.isEmpty())) {
+            val safEntries = SafTreeStore.listChildrenViaSaf(context, dir.absolutePath)
+            if (safEntries != null) {
+                val subfolders = mutableListOf<SubfolderEntry>()
+                val files = mutableListOf<FilePreviewEntry>()
+                var totalSize = 0L
+
+                for (entry in safEntries) {
+                    if (entry.isDirectory) {
+                        if (entry.name in skippedDevFolders) continue
+                        if (!showHidden && entry.name.startsWith(".")) continue
+                        val childCount = SafTreeStore.listChildrenViaSaf(context, entry.path)?.size ?: -1
+                        subfolders.add(
+                            SubfolderEntry(
+                                file = File(entry.path),
+                                name = entry.name,
+                                path = entry.path,
+                                childCount = childCount,
+                                isDotFolder = entry.name.startsWith("."),
+                                isReadable = childCount >= 0
+                            )
+                        )
+                    } else {
+                        if (!showHidden && entry.name.startsWith(".") &&
+                            (entry.name.equals(".nomedia", true) || entry.name.equals(".DS_Store", true))
+                        ) continue
+                        totalSize += entry.sizeBytes
+                        files.add(
+                            FilePreviewEntry(
+                                name = entry.name,
+                                path = entry.path,
+                                sizeBytes = entry.sizeBytes,
+                                isDotFile = entry.name.startsWith(".")
+                            )
+                        )
+                    }
+                }
+
+                return DirectoryContentsResult(
+                    subfolders = subfolders.sortedWith(compareBy<SubfolderEntry> { it.isDotFolder }.thenBy { it.name.lowercase() }),
+                    files = files.sortedWith(compareBy<FilePreviewEntry> { it.isDotFile }.thenBy { it.name.lowercase() }),
+                    isReadable = true,
+                    usedSaf = true,
+                    totalFileCount = files.size,
+                    totalFileSize = totalSize
+                )
+            }
+        }
+
+        if (rawEntries == null) {
+            return DirectoryContentsResult(
+                subfolders = emptyList(),
+                files = emptyList(),
+                isReadable = false,
+                usedSaf = false,
+                totalFileCount = 0,
+                totalFileSize = 0L
+            )
+        }
+
+        val subfolders = mutableListOf<SubfolderEntry>()
+        val files = mutableListOf<FilePreviewEntry>()
+        var totalSize = 0L
+
+        for (f in rawEntries) {
+            if (f.isDirectory) {
+                if (f.name in skippedDevFolders) continue
+                if (!showHidden && f.name.startsWith(".")) continue
+                val childListing = listFilesSafely(f)
+                val safChildCount = if (childListing == null && context != null) {
+                    SafTreeStore.listChildrenViaSaf(context, f.absolutePath)?.size
+                } else null
+                val count = childListing?.size ?: safChildCount ?: -1
+                subfolders.add(
+                    SubfolderEntry(
+                        file = f,
+                        name = f.name,
+                        path = f.absolutePath,
+                        childCount = count,
+                        isDotFolder = f.name.startsWith("."),
+                        isReadable = count >= 0
+                    )
+                )
+            } else if (f.isFile) {
+                if (!showHidden && f.name.startsWith(".") &&
+                    (f.name.equals(".nomedia", true) || f.name.equals(".DS_Store", true))
+                ) continue
+                val len = try { f.length() } catch (_: Exception) { 0L }
+                totalSize += len
+                files.add(
+                    FilePreviewEntry(
+                        name = f.name,
+                        path = f.absolutePath,
+                        sizeBytes = len,
+                        isDotFile = f.name.startsWith(".")
+                    )
+                )
+            }
+        }
+
+        return DirectoryContentsResult(
+            subfolders = subfolders.sortedWith(compareBy<SubfolderEntry> { it.isDotFolder }.thenBy { it.name.lowercase() }),
+            files = files.sortedWith(compareBy<FilePreviewEntry> { it.isDotFile }.thenBy { it.name.lowercase() }),
+            isReadable = true,
+            usedSaf = false,
+            totalFileCount = files.size,
+            totalFileSize = totalSize
+        )
+    }
+
+    fun listSubfolders(dir: File, showHidden: Boolean = true): List<SubfolderEntry> {
+        return readDirectoryContents(context = null, dir = dir, showHidden = showHidden).subfolders
+    }
+
+    fun getFolderQuickInfo(folder: File, context: Context? = null): FolderQuickInfo {
+        val rawList = listFilesSafely(folder)
+        if (rawList == null || (rawList.isEmpty() && context != null && SafTreeStore.hasSafAccessForPath(context, folder.absolutePath))) {
+            val safList = context?.let { SafTreeStore.listChildrenViaSaf(it, folder.absolutePath) }
+            if (safList != null) {
+                var files = 0
+                var size = 0L
+                var subdirs = 0
+                for (entry in safList) {
+                    if (entry.isDirectory) subdirs++
+                    else {
+                        files++
+                        size += entry.sizeBytes
+                    }
+                }
+                return FolderQuickInfo(files, size, subdirs, isReadable = true, usedSaf = true)
+            }
+            if (rawList == null) {
+                return FolderQuickInfo(0, 0L, 0, isReadable = false, usedSaf = false)
+            }
+        }
+
         var files = 0
         var size = 0L
         var subdirs = 0
-        try {
-            val list = folder.listFiles() ?: return FolderQuickInfo(0, 0L, 0)
-            for (f in list) {
-                if (f.isDirectory) {
-                    subdirs++
-                } else if (f.isFile) {
-                    files++
-                    size += f.length()
-                }
+        for (f in rawList) {
+            if (f.isDirectory) {
+                subdirs++
+            } else if (f.isFile) {
+                files++
+                size += try { f.length() } catch (_: Exception) { 0L }
             }
-        } catch (_: Exception) {
         }
-        return FolderQuickInfo(files, size, subdirs)
+        return FolderQuickInfo(files, size, subdirs, isReadable = true, usedSaf = false)
     }
 
     /**

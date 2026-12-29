@@ -26,7 +26,9 @@ data class ScanPerformanceStats(
     val filesPerSecond: Double = 0.0,
     val megabytesPerSecond: Double = 0.0,
     val algorithmUsed: String = "SHA-256",
-    val timeFormatted: String = ""
+    val timeFormatted: String = "",
+    val unreadableFoldersCount: Int = 0,
+    val sampleUnreadableFolder: String? = null
 ) {
     val formattedWastedBytes: String
         get() = DuplicateItem.formatFileSize(totalWastedBytes)

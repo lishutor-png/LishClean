@@ -29,9 +29,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.SdCard
 import androidx.compose.material.icons.filled.Search
@@ -75,8 +77,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.example.model.DuplicateItem
 import com.example.model.StorageVolumeInfo
+import com.example.scanner.SafTreeStore
 import com.example.scanner.StorageDetector
+import com.example.scanner.StorageDetector.FilePreviewEntry
 import com.example.scanner.StorageDetector.SubfolderEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -127,22 +132,34 @@ fun MultiFolderPickerDialog(
 
     var isLoadingSubfolders by remember { mutableStateOf(true) }
     var subfolders by remember { mutableStateOf<List<SubfolderEntry>>(emptyList()) }
+    var dirFiles by remember { mutableStateOf<List<FilePreviewEntry>>(emptyList()) }
+    var isDirReadable by remember { mutableStateOf(true) }
+    var usedSaf by remember { mutableStateOf(false) }
+    var reloadTrigger by remember { mutableStateOf(0) }
     var isCurrentDirValid by remember { mutableStateOf(true) }
     var parentPath by remember { mutableStateOf<String?>(null) }
 
-    // Load directory listing off the UI thread
-    LaunchedEffect(currentPath, showHidden) {
+    // Load directory listing off the UI thread (with NIO + SAF fallback for .folder)
+    LaunchedEffect(currentPath, showHidden, reloadTrigger) {
         isLoadingSubfolders = true
         val loaded = withContext(Dispatchers.IO) {
             val dir = File(currentPath)
-            val valid = dir.exists() && dir.isDirectory
+            val hasSaf = SafTreeStore.hasSafAccessForPath(context, currentPath)
+            val valid = hasSaf || (dir.exists() && dir.isDirectory)
             val parent = dir.parentFile?.takeIf { it.exists() && it.absolutePath != "/" }?.absolutePath
-            val items = if (valid) StorageDetector.listSubfolders(dir, showHidden) else emptyList()
-            Triple(valid, parent, items)
+            val contents = if (valid) {
+                StorageDetector.readDirectoryContents(context, dir, showHidden)
+            } else {
+                StorageDetector.DirectoryContentsResult(emptyList(), emptyList(), isReadable = false, usedSaf = false, totalFileCount = 0, totalFileSize = 0L)
+            }
+            Triple(valid, parent, contents)
         }
         isCurrentDirValid = loaded.first
         parentPath = loaded.second
-        subfolders = loaded.third
+        subfolders = loaded.third.subfolders
+        dirFiles = loaded.third.files
+        isDirReadable = loaded.third.isReadable
+        usedSaf = loaded.third.usedSaf
         isLoadingSubfolders = false
     }
 
@@ -150,8 +167,9 @@ fun MultiFolderPickerDialog(
     LaunchedEffect(manualPathText, manualInputMode) {
         if (!manualInputMode) return@LaunchedEffect
         val valid = withContext(Dispatchers.IO) {
-            val f = File(manualPathText.trim())
-            f.exists() && f.isDirectory
+            val trimmed = manualPathText.trim()
+            val f = File(trimmed)
+            SafTreeStore.hasSafAccessForPath(context, trimmed) || (f.exists() && f.isDirectory)
         }
         isManualPathValid = valid
     }
@@ -165,22 +183,26 @@ fun MultiFolderPickerDialog(
         else subfolders.filter { it.name.contains(searchQuery.trim(), ignoreCase = true) }
     }
 
+    val filteredFiles = remember(dirFiles, searchQuery) {
+        if (searchQuery.isBlank()) dirFiles
+        else dirFiles.filter { it.name.contains(searchQuery.trim(), ignoreCase = true) }
+    }
+
     val safLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) {
             val resolved = StorageDetector.uriToPath(context, uri)
             if (resolved != null) {
-                val f = File(resolved)
-                if (f.exists() && f.isDirectory) {
-                    val key = canonicalizePath(resolved)
-                    if (selectedPaths.none { canonicalizePath(it) == key }) {
-                        selectedPaths.add(resolved)
-                    }
-                    currentPath = resolved
-                    manualPathText = resolved
-                    searchQuery = ""
+                SafTreeStore.persistTreeUri(context, uri, resolved)
+                val key = canonicalizePath(resolved)
+                if (selectedPaths.none { canonicalizePath(it) == key }) {
+                    selectedPaths.add(resolved)
                 }
+                currentPath = resolved
+                manualPathText = resolved
+                searchQuery = ""
+                reloadTrigger++
             }
         }
     }
@@ -480,7 +502,38 @@ fun MultiFolderPickerDialog(
                     )
                 }
 
-                // Subfolders list
+                // Contents summary header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isDirReadable) "Isi folder: ${filteredSubfolders.size} subfolder • ${filteredFiles.size} file"
+                        else "Isi folder terkunci izin Android",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDirReadable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+                    )
+                    if (usedSaf) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Akses SAF Aktif",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+
+                // Subfolders + files preview list
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -498,7 +551,31 @@ fun MultiFolderPickerDialog(
                                 CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
                             }
                         }
-                        filteredSubfolders.isEmpty() -> {
+                        !isDirReadable -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(190.dp)
+                                    .padding(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Isi folder ini dibatasi sistem Android (umum terjadi pada .folder tanpa izin penuh). Ketuk tombol SAF di bawah lalu pilih folder ini untuk membuka isinya.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                        filteredSubfolders.isEmpty() && filteredFiles.isEmpty() -> {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -507,8 +584,8 @@ fun MultiFolderPickerDialog(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = if (searchQuery.isNotBlank()) "Subfolder \"$searchQuery\" tidak ditemukan."
-                                    else "Tidak ada subfolder di dalam folder ini.\nGunakan tombol di atas untuk memilih folder saat ini.",
+                                    text = if (searchQuery.isNotBlank()) "Tidak ditemukan item \"$searchQuery\"."
+                                    else "Folder ini kosong.\nAnda tetap dapat memilih folder ini dengan tombol di atas.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -517,7 +594,7 @@ fun MultiFolderPickerDialog(
                         }
                         else -> {
                             LazyColumn(modifier = Modifier.padding(4.dp)) {
-                                items(filteredSubfolders, key = { it.path }) { entry ->
+                                items(filteredSubfolders, key = { "d_${it.path}" }) { entry ->
                                     val checked = isPathSelected(entry.path)
                                     Row(
                                         modifier = Modifier
@@ -536,9 +613,12 @@ fun MultiFolderPickerDialog(
                                             onCheckedChange = { toggleSelected(entry.path) }
                                         )
                                         Icon(
-                                            imageVector = if (checked) Icons.Default.FolderOpen else Icons.Default.Folder,
+                                            imageVector = if (!entry.isReadable) Icons.Default.Lock
+                                            else if (checked) Icons.Default.FolderOpen
+                                            else Icons.Default.Folder,
                                             contentDescription = null,
-                                            tint = if (entry.isDotFolder) MaterialTheme.colorScheme.tertiary
+                                            tint = if (!entry.isReadable) MaterialTheme.colorScheme.error
+                                            else if (entry.isDotFolder) MaterialTheme.colorScheme.tertiary
                                             else MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(20.dp)
                                         )
@@ -574,9 +654,11 @@ fun MultiFolderPickerDialog(
                                                 }
                                             }
                                             Text(
-                                                text = "${entry.childCount} item • Ketuk untuk buka",
+                                                text = if (entry.childCount >= 0) "${entry.childCount} item • Ketuk untuk buka"
+                                                else "Terkunci izin • Buka atau pilih via SAF",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = if (entry.childCount >= 0) MaterialTheme.colorScheme.onSurfaceVariant
+                                                else MaterialTheme.colorScheme.error,
                                                 fontSize = 10.sp
                                             )
                                         }
@@ -588,6 +670,40 @@ fun MultiFolderPickerDialog(
                                         )
                                     }
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                                }
+
+                                if (filteredFiles.isNotEmpty()) {
+                                    items(filteredFiles.take(40), key = { "f_${it.path}" }) { fileEntry ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Description,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = fileEntry.name,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = DuplicateItem.formatFileSize(fileEntry.sizeBytes) + if (fileEntry.isDotFile) " • Tersembunyi" else "",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+                                    }
                                 }
                             }
                         }

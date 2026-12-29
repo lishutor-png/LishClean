@@ -283,13 +283,14 @@ private fun SelectedFolderRow(
     path: String,
     onRemove: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val file = remember(path) { File(path) }
     val folderName = remember(path) { file.name.ifEmpty { path } }
     val isDotFolder = remember(folderName) { folderName.startsWith(".") }
 
     val quickInfo by produceState<StorageDetector.FolderQuickInfo?>(initialValue = null, key1 = path) {
         value = withContext(Dispatchers.IO) {
-            StorageDetector.getFolderQuickInfo(File(path))
+            StorageDetector.getFolderQuickInfo(File(path), context)
         }
     }
 
@@ -347,9 +348,14 @@ private fun SelectedFolderRow(
             )
             quickInfo?.let { info ->
                 Text(
-                    text = "${info.totalFiles} file • ${DuplicateItem.formatFileSize(info.totalSize)} • ${info.subfolderCount} subfolder",
+                    text = if (!info.isReadable) {
+                        "Isi terkunci izin • Aktifkan Akses Semua File / SAF"
+                    } else {
+                        val safTag = if (info.usedSaf) " • SAF" else ""
+                        "${info.totalFiles} file • ${DuplicateItem.formatFileSize(info.totalSize)} • ${info.subfolderCount} subfolder$safTag"
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (!info.isReadable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     fontSize = 10.sp
                 )
             }

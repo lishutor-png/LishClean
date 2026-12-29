@@ -1,5 +1,7 @@
 package com.example.scanner
 
+import android.content.Context
+import android.net.Uri
 import com.example.model.DuplicateGroup
 import com.example.model.DuplicateItem
 import com.example.model.FileCategory
@@ -11,14 +13,28 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
 object DuplicateScannerEngine {
+
+    private val skippedDevFolders = setOf(".git", ".gradle", ".idea", "node_modules")
+
+    private data class ScannedEntry(
+        val file: File,
+        val path: String,
+        val name: String,
+        val sizeBytes: Long,
+        val lastModified: Long,
+        val contentUriString: String? = null
+    ) {
+        val extension: String
+            get() = name.substringAfterLast('.', "").takeIf { name.contains('.') && it != name } ?: ""
+    }
 
     fun scanFolders(
         targetFolders: List<String>,
@@ -27,30 +43,37 @@ object DuplicateScannerEngine {
         categoryFilter: FileCategory = FileCategory.ALL,
         minFileSizeBytes: Long = 1L,
         externalStoragePaths: List<String> = emptyList(),
-        recursive: Boolean = true
+        recursive: Boolean = true,
+        context: Context? = null
     ): Flow<ScanProgressEvent> = flow {
         val startTime = System.currentTimeMillis()
         try {
             emit(ScanProgressEvent.Status(ScanStatus.DiscoveringFiles("Menyiapkan pemindaian...", 0)))
 
-            val allCandidateFiles = mutableListOf<File>()
+            val allCandidateFiles = mutableListOf<ScannedEntry>()
             val seenCanonicalPaths = HashSet<String>()
+            val unreadableFolders = LinkedHashSet<String>()
             var scannedDirsCount = 0
 
             // 1. File discovery (recursive or direct-only based on user choice)
             val uniqueTargets = targetFolders
-                .mapNotNull { path ->
-                    val f = File(path)
-                    if (f.exists() && f.isDirectory) f else null
-                }
-                .distinctBy { canonicalKey(it) }
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinctBy { canonicalKey(File(it)) }
 
-            for (root in uniqueTargets) {
+            for (targetPath in uniqueTargets) {
                 if (!coroutineContext.isActive) break
+                val root = File(targetPath)
+                val hasSaf = context != null && SafTreeStore.hasSafAccessForPath(context, targetPath)
+                if (!hasSaf && (!root.exists() || !root.isDirectory)) {
+                    unreadableFolders.add(targetPath)
+                    continue
+                }
 
                 if (recursive) {
                     discoverFilesRecursively(
                         dir = root,
+                        context = context,
                         includeHidden = includeHiddenFiles,
                         minSizeBytes = minFileSizeBytes,
                         categoryFilter = categoryFilter,
@@ -61,17 +84,20 @@ object DuplicateScannerEngine {
                             }
                         },
                         accumulator = allCandidateFiles,
-                        seenCanonicalPaths = seenCanonicalPaths
+                        seenCanonicalPaths = seenCanonicalPaths,
+                        unreadableFolders = unreadableFolders
                     )
                 } else {
                     emit(ScanProgressEvent.Status(ScanStatus.DiscoveringFiles(root.name.ifEmpty { root.absolutePath }, allCandidateFiles.size)))
                     discoverDirectFiles(
                         dir = root,
+                        context = context,
                         includeHidden = includeHiddenFiles,
                         minSizeBytes = minFileSizeBytes,
                         categoryFilter = categoryFilter,
                         accumulator = allCandidateFiles,
-                        seenCanonicalPaths = seenCanonicalPaths
+                        seenCanonicalPaths = seenCanonicalPaths,
+                        unreadableFolders = unreadableFolders
                     )
                 }
             }
@@ -87,7 +113,9 @@ object DuplicateScannerEngine {
                     elapsedDurationMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1),
                     filesPerSecond = 0.0,
                     megabytesPerSecond = 0.0,
-                    algorithmUsed = scanMode.title
+                    algorithmUsed = scanMode.title,
+                    unreadableFoldersCount = unreadableFolders.size,
+                    sampleUnreadableFolder = unreadableFolders.firstOrNull()
                 )
                 emit(ScanProgressEvent.Completed(emptyList(), stats))
                 return@flow
@@ -96,12 +124,12 @@ object DuplicateScannerEngine {
             // 2. Tier 1: Group by file size
             emit(ScanProgressEvent.Status(ScanStatus.GroupingBySize(totalDiscovered)))
 
-            val sizeBuckets = mutableMapOf<Long, MutableList<File>>()
-            for (file in allCandidateFiles) {
+            val sizeBuckets = mutableMapOf<Long, MutableList<ScannedEntry>>()
+            for (entry in allCandidateFiles) {
                 if (!coroutineContext.isActive) break
-                val size = file.length()
+                val size = entry.sizeBytes
                 if (size >= minFileSizeBytes) {
-                    sizeBuckets.getOrPut(size) { mutableListOf() }.add(file)
+                    sizeBuckets.getOrPut(size) { mutableListOf() }.add(entry)
                 }
             }
 
@@ -119,7 +147,9 @@ object DuplicateScannerEngine {
                     elapsedDurationMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1),
                     filesPerSecond = (totalDiscovered * 1000.0) / (System.currentTimeMillis() - startTime).coerceAtLeast(1),
                     megabytesPerSecond = 0.0,
-                    algorithmUsed = scanMode.title
+                    algorithmUsed = scanMode.title,
+                    unreadableFoldersCount = unreadableFolders.size,
+                    sampleUnreadableFolder = unreadableFolders.firstOrNull()
                 )
                 emit(ScanProgressEvent.Completed(emptyList(), stats))
                 return@flow
@@ -128,16 +158,15 @@ object DuplicateScannerEngine {
             // 3. Tier 2 & Tier 3: Hashing / Content Comparison
             var processedCount = 0
             var totalBytesHashed = 0L
-            val hashGroups = mutableMapOf<String, MutableList<File>>()
+            val hashGroups = mutableMapOf<String, MutableList<ScannedEntry>>()
 
             for ((size, filesInBucket) in collisionBuckets) {
                 if (!coroutineContext.isActive) break
 
-                // If mode is NAME_AND_SIZE, group directly by name + size
                 if (scanMode == ScanMode.NAME_AND_SIZE) {
-                    for (file in filesInBucket) {
-                        val key = "${file.name.lowercase()}_$size"
-                        hashGroups.getOrPut(key) { mutableListOf() }.add(file)
+                    for (entry in filesInBucket) {
+                        val key = "${entry.name.lowercase()}_$size"
+                        hashGroups.getOrPut(key) { mutableListOf() }.add(entry)
                         processedCount++
                         totalBytesHashed += size
                     }
@@ -146,10 +175,10 @@ object DuplicateScannerEngine {
 
                 // Quick chunk optimization for files > 64KB
                 val subBuckets = if (filesInBucket.size > 2 && size > 64 * 1024L) {
-                    val chunkMap = mutableMapOf<String, MutableList<File>>()
-                    for (file in filesInBucket) {
-                        val chunkKey = computeChunkHash(file, size)
-                        chunkMap.getOrPut(chunkKey) { mutableListOf() }.add(file)
+                    val chunkMap = mutableMapOf<String, MutableList<ScannedEntry>>()
+                    for (entry in filesInBucket) {
+                        val chunkKey = computeChunkHash(entry, size, context)
+                        chunkMap.getOrPut(chunkKey) { mutableListOf() }.add(entry)
                     }
                     chunkMap.filterValues { it.size >= 2 }
                 } else {
@@ -157,18 +186,18 @@ object DuplicateScannerEngine {
                 }
 
                 for ((_, candidateSubset) in subBuckets) {
-                    for (file in candidateSubset) {
+                    for (entry in candidateSubset) {
                         if (!coroutineContext.isActive) break
 
                         val hashKey = when (scanMode) {
-                            ScanMode.HASH_SHA256 -> computeFileHash(file, "SHA-256")
-                            ScanMode.HASH_MD5 -> computeFileHash(file, "MD5")
-                            ScanMode.CHUNK_SIZE -> computeChunkHash(file, size) + "_$size"
-                            ScanMode.NAME_AND_SIZE -> "${file.name.lowercase()}_$size"
+                            ScanMode.HASH_SHA256 -> computeFileHash(entry, "SHA-256", context)
+                            ScanMode.HASH_MD5 -> computeFileHash(entry, "MD5", context)
+                            ScanMode.CHUNK_SIZE -> computeChunkHash(entry, size, context) + "_$size"
+                            ScanMode.NAME_AND_SIZE -> "${entry.name.lowercase()}_$size"
                         }
 
                         if (hashKey.isNotEmpty()) {
-                            hashGroups.getOrPut(hashKey) { mutableListOf() }.add(file)
+                            hashGroups.getOrPut(hashKey) { mutableListOf() }.add(entry)
                         }
 
                         processedCount++
@@ -182,7 +211,7 @@ object DuplicateScannerEngine {
                                 ScanStatus.ComputingHashes(
                                     currentIndex = processedCount,
                                     totalCandidates = totalCandidates,
-                                    currentFileName = file.name,
+                                    currentFileName = entry.name,
                                     currentFileSize = size,
                                     speedFilesPerSec = speed
                                 )
@@ -197,26 +226,30 @@ object DuplicateScannerEngine {
             var totalDuplicateFilesCount = 0
             var totalWastedBytes = 0L
 
-            for ((hashKey, files) in hashGroups) {
-                if (files.size >= 2) {
-                    val sortedFiles = files.sortedBy { it.lastModified() }
-                    val items = sortedFiles.mapIndexed { index, file ->
-                        val isExternal = isPathExternal(file.absolutePath, externalStoragePaths)
+            for ((hashKey, entries) in hashGroups) {
+                if (entries.size >= 2) {
+                    val sortedEntries = entries.sortedBy { it.lastModified }
+                    val items = sortedEntries.mapIndexed { index, entry ->
+                        val isExternal = isPathExternal(entry.path, externalStoragePaths)
                         DuplicateItem(
-                            file = file,
-                            path = file.absolutePath,
-                            name = file.name,
-                            sizeBytes = file.length(),
-                            lastModified = file.lastModified(),
+                            file = entry.file,
+                            path = entry.path,
+                            name = entry.name,
+                            sizeBytes = entry.sizeBytes,
+                            lastModified = entry.lastModified,
                             hash = hashKey,
-                            category = FileCategory.fromExtension(file.extension),
+                            category = FileCategory.fromExtension(entry.extension),
                             isOriginal = index == 0,
                             isSelected = index != 0,
-                            isExternalStorage = isExternal
+                            folderPath = entry.file.parent ?: "",
+                            folderName = entry.file.parentFile?.name ?: "Root",
+                            isHidden = entry.name.startsWith(".") || (entry.file.parentFile?.name?.startsWith(".") == true),
+                            isExternalStorage = isExternal,
+                            contentUriString = entry.contentUriString
                         )
                     }
 
-                    val groupSize = files.first().length()
+                    val groupSize = sortedEntries.first().sizeBytes
                     val group = DuplicateGroup(
                         groupKey = hashKey,
                         fileSize = groupSize,
@@ -224,8 +257,8 @@ object DuplicateScannerEngine {
                         category = items.first().category
                     )
                     duplicateGroups.add(group)
-                    totalDuplicateFilesCount += (files.size - 1)
-                    totalWastedBytes += (files.size - 1) * groupSize
+                    totalDuplicateFilesCount += (entries.size - 1)
+                    totalWastedBytes += (entries.size - 1) * groupSize
                 }
             }
 
@@ -244,7 +277,9 @@ object DuplicateScannerEngine {
                 elapsedDurationMs = totalDurationMs,
                 filesPerSecond = filesPerSec,
                 megabytesPerSecond = mbPerSec,
-                algorithmUsed = scanMode.title
+                algorithmUsed = scanMode.title,
+                unreadableFoldersCount = unreadableFolders.size,
+                sampleUnreadableFolder = unreadableFolders.firstOrNull()
             )
 
             emit(ScanProgressEvent.Completed(duplicateGroups, stats))
@@ -255,7 +290,7 @@ object DuplicateScannerEngine {
 
     /**
      * Compare two specific folders (Folder A vs Folder B) efficiently and safely.
-     * Supports optional category filtering and recursive vs single-folder mode.
+     * Supports optional category filtering, recursive vs direct-only mode, and dot/SAF folders.
      */
     fun compareTwoFolders(
         folderA: String,
@@ -263,7 +298,8 @@ object DuplicateScannerEngine {
         scanMode: ScanMode = ScanMode.HASH_SHA256,
         includeHiddenFiles: Boolean = true,
         categoryFilter: FileCategory = FileCategory.ALL,
-        recursive: Boolean = true
+        recursive: Boolean = true,
+        context: Context? = null
     ): Flow<ScanProgressEvent> = flow {
         val startTime = System.currentTimeMillis()
         try {
@@ -271,35 +307,38 @@ object DuplicateScannerEngine {
 
             val dirA = File(folderA)
             val dirB = File(folderB)
+            val hasSafA = context != null && SafTreeStore.hasSafAccessForPath(context, folderA)
+            val hasSafB = context != null && SafTreeStore.hasSafAccessForPath(context, folderB)
 
-            if (!dirA.exists() || !dirA.isDirectory) {
+            if (!hasSafA && (!dirA.exists() || !dirA.isDirectory)) {
                 emit(ScanProgressEvent.Error("Folder A tidak valid atau tidak dapat diakses: ${dirA.name}"))
                 return@flow
             }
-            if (!dirB.exists() || !dirB.isDirectory) {
+            if (!hasSafB && (!dirB.exists() || !dirB.isDirectory)) {
                 emit(ScanProgressEvent.Error("Folder B tidak valid atau tidak dapat diakses: ${dirB.name}"))
                 return@flow
             }
-            if (dirA.canonicalPath == dirB.canonicalPath) {
+            if (canonicalKey(dirA) == canonicalKey(dirB)) {
                 emit(ScanProgressEvent.Error("Folder A dan B adalah folder yang sama! Pilih dua folder berbeda."))
                 return@flow
             }
 
-            val filesA = mutableListOf<File>()
-            val filesB = mutableListOf<File>()
+            val filesA = mutableListOf<ScannedEntry>()
+            val filesB = mutableListOf<ScannedEntry>()
             val seenA = HashSet<String>()
             val seenB = HashSet<String>()
+            val unreadableFolders = LinkedHashSet<String>()
 
             if (recursive) {
-                discoverFilesRecursively(dirA, includeHiddenFiles, 1L, categoryFilter, { d, c ->
+                discoverFilesRecursively(dirA, context, includeHiddenFiles, 1L, categoryFilter, { d, c ->
                     emit(ScanProgressEvent.Status(ScanStatus.DiscoveringFiles("Folder A: $d", c)))
-                }, filesA, seenA)
-                discoverFilesRecursively(dirB, includeHiddenFiles, 1L, categoryFilter, { d, c ->
+                }, filesA, seenA, unreadableFolders)
+                discoverFilesRecursively(dirB, context, includeHiddenFiles, 1L, categoryFilter, { d, c ->
                     emit(ScanProgressEvent.Status(ScanStatus.DiscoveringFiles("Folder B: $d", c)))
-                }, filesB, seenB)
+                }, filesB, seenB, unreadableFolders)
             } else {
-                discoverDirectFiles(dirA, includeHiddenFiles, 1L, categoryFilter, filesA, seenA)
-                discoverDirectFiles(dirB, includeHiddenFiles, 1L, categoryFilter, filesB, seenB)
+                discoverDirectFiles(dirA, context, includeHiddenFiles, 1L, categoryFilter, filesA, seenA, unreadableFolders)
+                discoverDirectFiles(dirB, context, includeHiddenFiles, 1L, categoryFilter, filesB, seenB, unreadableFolders)
             }
 
             if (filesA.isEmpty() || filesB.isEmpty()) {
@@ -311,23 +350,24 @@ object DuplicateScannerEngine {
                     totalWastedBytes = 0L,
                     elapsedDurationMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1),
                     filesPerSecond = 0.0,
-                    algorithmUsed = "Perbandingan Folder Khusus"
+                    algorithmUsed = "Perbandingan Folder Khusus",
+                    unreadableFoldersCount = unreadableFolders.size,
+                    sampleUnreadableFolder = unreadableFolders.firstOrNull()
                 )
                 emit(ScanProgressEvent.Completed(emptyList(), stats))
                 return@flow
             }
 
-            // Group files in A by size
-            val sizeMapA = filesA.groupBy { it.length() }
-            val candidateFilesB = filesB.filter { sizeMapA.containsKey(it.length()) }
+            val sizeMapA = filesA.groupBy { it.sizeBytes }
+            val candidateFilesB = filesB.filter { sizeMapA.containsKey(it.sizeBytes) }
             val totalCandidates = candidateFilesB.size
 
             val duplicateGroups = mutableListOf<DuplicateGroup>()
             var testedCount = 0
 
-            for (fileB in candidateFilesB) {
+            for (entryB in candidateFilesB) {
                 if (!coroutineContext.isActive) break
-                val matchingFilesA = sizeMapA[fileB.length()] ?: continue
+                val matchingEntriesA = sizeMapA[entryB.sizeBytes] ?: continue
                 testedCount++
 
                 emit(
@@ -335,52 +375,67 @@ object DuplicateScannerEngine {
                         ScanStatus.ComputingHashes(
                             currentIndex = testedCount,
                             totalCandidates = totalCandidates,
-                            currentFileName = "${fileB.name} (vs Folder A)",
-                            currentFileSize = fileB.length(),
+                            currentFileName = "${entryB.name} (vs Folder A)",
+                            currentFileSize = entryB.sizeBytes,
                             speedFilesPerSec = 0.0
                         )
                     )
                 )
 
-                for (fileA in matchingFilesA) {
-                    if (fileA.canonicalPath == fileB.canonicalPath) continue
+                for (entryA in matchingEntriesA) {
+                    if (canonicalKey(entryA.file) == canonicalKey(entryB.file)) continue
 
                     val isMatch = when (scanMode) {
-                        ScanMode.NAME_AND_SIZE -> fileA.name.equals(fileB.name, ignoreCase = true)
-                        ScanMode.CHUNK_SIZE -> computeChunkHash(fileA, fileA.length()) == computeChunkHash(fileB, fileB.length())
+                        ScanMode.NAME_AND_SIZE -> entryA.name.equals(entryB.name, ignoreCase = true)
+                        ScanMode.CHUNK_SIZE -> computeChunkHash(entryA, entryA.sizeBytes, context) == computeChunkHash(entryB, entryB.sizeBytes, context)
                         else -> {
-                            // Fast Tier 2 check first
-                            if (computeChunkHash(fileA, fileA.length()) == computeChunkHash(fileB, fileB.length())) {
-                                computeFileHash(fileA, "SHA-256") == computeFileHash(fileB, "SHA-256")
+                            if (computeChunkHash(entryA, entryA.sizeBytes, context) == computeChunkHash(entryB, entryB.sizeBytes, context)) {
+                                val hA = computeFileHash(entryA, "SHA-256", context)
+                                val hB = computeFileHash(entryB, "SHA-256", context)
+                                hA.isNotEmpty() && hA == hB
                             } else false
                         }
                     }
 
                     if (isMatch) {
-                        val isExtA = isPathExternal(fileA.absolutePath)
-                        val isExtB = isPathExternal(fileB.absolutePath)
-
                         val itemA = DuplicateItem(
-                            file = fileA,
+                            file = entryA.file,
+                            path = entryA.path,
+                            name = entryA.name,
+                            sizeBytes = entryA.sizeBytes,
+                            lastModified = entryA.lastModified,
+                            category = FileCategory.fromExtension(entryA.extension),
                             isOriginal = true,
                             isSelected = false,
-                            folderName = fileA.parentFile?.name ?: dirA.name,
-                            isExternalStorage = isExtA
+                            folderPath = entryA.file.parent ?: dirA.absolutePath,
+                            folderName = entryA.file.parentFile?.name ?: dirA.name,
+                            isHidden = entryA.name.startsWith(".") || (entryA.file.parentFile?.name?.startsWith(".") == true),
+                            isExternalStorage = isPathExternal(entryA.path),
+                            contentUriString = entryA.contentUriString
                         )
                         val itemB = DuplicateItem(
-                            file = fileB,
+                            file = entryB.file,
+                            path = entryB.path,
+                            name = entryB.name,
+                            sizeBytes = entryB.sizeBytes,
+                            lastModified = entryB.lastModified,
+                            category = FileCategory.fromExtension(entryB.extension),
                             isOriginal = false,
                             isSelected = true,
-                            folderName = fileB.parentFile?.name ?: dirB.name,
-                            isExternalStorage = isExtB
+                            folderPath = entryB.file.parent ?: dirB.absolutePath,
+                            folderName = entryB.file.parentFile?.name ?: dirB.name,
+                            isHidden = entryB.name.startsWith(".") || (entryB.file.parentFile?.name?.startsWith(".") == true),
+                            isExternalStorage = isPathExternal(entryB.path),
+                            contentUriString = entryB.contentUriString
                         )
-                        val group = DuplicateGroup(
-                            groupKey = "${fileA.name}_${fileA.length()}",
-                            fileSize = fileA.length(),
-                            items = listOf(itemA, itemB),
-                            category = itemA.category
+                        duplicateGroups.add(
+                            DuplicateGroup(
+                                groupKey = "${entryA.name}_${entryA.sizeBytes}",
+                                fileSize = entryA.sizeBytes,
+                                items = listOf(itemA, itemB),
+                                category = itemA.category
+                            )
                         )
-                        duplicateGroups.add(group)
                         break
                     }
                 }
@@ -395,7 +450,9 @@ object DuplicateScannerEngine {
                 totalWastedBytes = duplicateGroups.sumOf { it.fileSize },
                 elapsedDurationMs = totalDurationMs,
                 filesPerSecond = ((filesA.size + filesB.size) * 1000.0) / totalDurationMs,
-                algorithmUsed = "Perbandingan Folder (${scanMode.title})"
+                algorithmUsed = "Perbandingan Folder (${scanMode.title})",
+                unreadableFoldersCount = unreadableFolders.size,
+                sampleUnreadableFolder = unreadableFolders.firstOrNull()
             )
 
             emit(ScanProgressEvent.Completed(duplicateGroups, stats))
@@ -420,31 +477,81 @@ object DuplicateScannerEngine {
         }
     }
 
+    private fun shouldIncludeFile(
+        fileName: String,
+        sizeBytes: Long,
+        includeHidden: Boolean,
+        minSizeBytes: Long,
+        categoryFilter: FileCategory
+    ): Boolean {
+        if (!includeHidden && fileName.startsWith(".") && (fileName.equals(".nomedia", true) || fileName.equals(".DS_Store", true))) {
+            return false
+        }
+        if (sizeBytes < minSizeBytes) return false
+        if (categoryFilter != FileCategory.ALL) {
+            val ext = fileName.substringAfterLast('.', "").takeIf { fileName.contains('.') && it != fileName } ?: ""
+            if (FileCategory.fromExtension(ext) != categoryFilter) return false
+        }
+        return true
+    }
+
     private fun discoverDirectFiles(
         dir: File,
+        context: Context?,
         includeHidden: Boolean,
         minSizeBytes: Long,
         categoryFilter: FileCategory,
-        accumulator: MutableList<File>,
-        seenCanonicalPaths: MutableSet<String>
+        accumulator: MutableList<ScannedEntry>,
+        seenCanonicalPaths: MutableSet<String>,
+        unreadableFolders: MutableSet<String>
     ) {
-        if (!dir.exists()) return
-        val files = try {
-            dir.listFiles()
-        } catch (_: Exception) {
-            null
-        } ?: return
+        val rawFiles = StorageDetector.listFilesSafely(dir)
 
-        for (f in files) {
-            if (!f.isFile) continue
-            if (!includeHidden && f.name.startsWith(".") && (f.name.equals(".nomedia", true) || f.name.equals(".DS_Store", true))) {
-                continue
-            }
-            if (f.length() >= minSizeBytes) {
-                if (categoryFilter == FileCategory.ALL || FileCategory.fromExtension(f.extension) == categoryFilter) {
-                    if (seenCanonicalPaths.add(canonicalKey(f))) {
-                        accumulator.add(f)
+        // Fallback to persisted SAF grant if raw listing failed or returned empty on a dot folder
+        if (context != null && (rawFiles == null || rawFiles.isEmpty())) {
+            val safEntries = SafTreeStore.listChildrenViaSaf(context, dir.absolutePath)
+            if (safEntries != null) {
+                for (doc in safEntries) {
+                    if (doc.isDirectory) continue
+                    if (shouldIncludeFile(doc.name, doc.sizeBytes, includeHidden, minSizeBytes, categoryFilter)) {
+                        val fileObj = File(doc.path)
+                        if (seenCanonicalPaths.add(canonicalKey(fileObj))) {
+                            accumulator.add(
+                                ScannedEntry(
+                                    file = fileObj,
+                                    path = doc.path,
+                                    name = doc.name,
+                                    sizeBytes = doc.sizeBytes,
+                                    lastModified = doc.lastModified,
+                                    contentUriString = doc.documentUri.toString()
+                                )
+                            )
+                        }
                     }
+                }
+                return
+            }
+        }
+
+        if (rawFiles == null) {
+            unreadableFolders.add(dir.absolutePath)
+            return
+        }
+
+        for (f in rawFiles) {
+            if (!f.isFile) continue
+            val size = try { f.length() } catch (_: Exception) { 0L }
+            if (shouldIncludeFile(f.name, size, includeHidden, minSizeBytes, categoryFilter)) {
+                if (seenCanonicalPaths.add(canonicalKey(f))) {
+                    accumulator.add(
+                        ScannedEntry(
+                            file = f,
+                            path = f.absolutePath,
+                            name = f.name,
+                            sizeBytes = size,
+                            lastModified = try { f.lastModified() } catch (_: Exception) { 0L }
+                        )
+                    )
                 }
             }
         }
@@ -452,53 +559,145 @@ object DuplicateScannerEngine {
 
     private suspend fun discoverFilesRecursively(
         dir: File,
+        context: Context?,
         includeHidden: Boolean,
         minSizeBytes: Long,
         categoryFilter: FileCategory,
         onProgress: suspend (String, Int) -> Unit,
-        accumulator: MutableList<File>,
-        seenCanonicalPaths: MutableSet<String>
+        accumulator: MutableList<ScannedEntry>,
+        seenCanonicalPaths: MutableSet<String>,
+        unreadableFolders: MutableSet<String>
     ) {
-        if (!coroutineContext.isActive || !dir.exists()) return
+        if (!coroutineContext.isActive) return
 
-        val files = try {
-            dir.listFiles()
-        } catch (_: Exception) {
-            null
-        } ?: return
+        val rawFiles = StorageDetector.listFilesSafely(dir)
 
-        for (f in files) {
+        // Fallback to persisted SAF grant if raw listing failed or returned empty (crucial for .folder)
+        if (context != null && (rawFiles == null || rawFiles.isEmpty())) {
+            val safEntries = SafTreeStore.listChildrenViaSaf(context, dir.absolutePath)
+            if (safEntries != null) {
+                for (doc in safEntries) {
+                    if (!coroutineContext.isActive) return
+                    if (doc.isDirectory) {
+                        if (doc.name in skippedDevFolders) continue
+                        onProgress(doc.name, accumulator.size)
+                        discoverFilesRecursively(
+                            dir = File(doc.path),
+                            context = context,
+                            includeHidden = includeHidden,
+                            minSizeBytes = minSizeBytes,
+                            categoryFilter = categoryFilter,
+                            onProgress = onProgress,
+                            accumulator = accumulator,
+                            seenCanonicalPaths = seenCanonicalPaths,
+                            unreadableFolders = unreadableFolders
+                        )
+                    } else if (shouldIncludeFile(doc.name, doc.sizeBytes, includeHidden, minSizeBytes, categoryFilter)) {
+                        val fileObj = File(doc.path)
+                        if (seenCanonicalPaths.add(canonicalKey(fileObj))) {
+                            accumulator.add(
+                                ScannedEntry(
+                                    file = fileObj,
+                                    path = doc.path,
+                                    name = doc.name,
+                                    sizeBytes = doc.sizeBytes,
+                                    lastModified = doc.lastModified,
+                                    contentUriString = doc.documentUri.toString()
+                                )
+                            )
+                        }
+                    }
+                }
+                return
+            }
+        }
+
+        if (rawFiles == null) {
+            if (dir.exists() && dir.isDirectory) {
+                unreadableFolders.add(dir.absolutePath)
+            }
+            return
+        }
+
+        for (f in rawFiles) {
             if (!coroutineContext.isActive) return
 
             if (f.isDirectory) {
                 val folderName = f.name
-                if (folderName == ".git" || folderName == ".gradle" || folderName == ".idea" || folderName == "node_modules") {
-                    continue
-                }
+                if (folderName in skippedDevFolders) continue
                 onProgress(folderName, accumulator.size)
-                discoverFilesRecursively(f, includeHidden, minSizeBytes, categoryFilter, onProgress, accumulator, seenCanonicalPaths)
+                discoverFilesRecursively(
+                    dir = f,
+                    context = context,
+                    includeHidden = includeHidden,
+                    minSizeBytes = minSizeBytes,
+                    categoryFilter = categoryFilter,
+                    onProgress = onProgress,
+                    accumulator = accumulator,
+                    seenCanonicalPaths = seenCanonicalPaths,
+                    unreadableFolders = unreadableFolders
+                )
             } else if (f.isFile) {
-                if (!includeHidden && f.name.startsWith(".") && (f.name.equals(".nomedia", true) || f.name.equals(".DS_Store", true))) {
-                    continue
-                }
-                if (f.length() >= minSizeBytes) {
-                    if (categoryFilter == FileCategory.ALL || FileCategory.fromExtension(f.extension) == categoryFilter) {
-                        if (seenCanonicalPaths.add(canonicalKey(f))) {
-                            accumulator.add(f)
-                        }
+                val size = try { f.length() } catch (_: Exception) { 0L }
+                if (shouldIncludeFile(f.name, size, includeHidden, minSizeBytes, categoryFilter)) {
+                    if (seenCanonicalPaths.add(canonicalKey(f))) {
+                        accumulator.add(
+                            ScannedEntry(
+                                file = f,
+                                path = f.absolutePath,
+                                name = f.name,
+                                sizeBytes = size,
+                                lastModified = try { f.lastModified() } catch (_: Exception) { 0L }
+                            )
+                        )
                     }
                 }
             }
         }
     }
 
-    private fun computeChunkHash(file: File, fileSize: Long): String {
+    private fun computeChunkHash(entry: ScannedEntry, fileSize: Long, context: Context?): String {
+        val chunkSize = 4096.coerceAtMost(fileSize.toInt().coerceAtLeast(1))
+        val uriStr = entry.contentUriString
+        if (uriStr != null && context != null) {
+            return try {
+                val uri = Uri.parse(uriStr)
+                val digest = MessageDigest.getInstance("MD5")
+                val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                if (pfd != null) {
+                    pfd.use { fd ->
+                        FileInputStream(fd.fileDescriptor).channel.use { channel ->
+                            val buffer = ByteBuffer.allocate(chunkSize)
+                            val readStart = channel.read(buffer, 0L)
+                            if (readStart > 0) {
+                                buffer.flip()
+                                digest.update(buffer)
+                            }
+                            if (fileSize > chunkSize) {
+                                buffer.clear()
+                                val tailPos = (fileSize - chunkSize).coerceAtLeast(0L)
+                                val readEnd = channel.read(buffer, tailPos)
+                                if (readEnd > 0) {
+                                    buffer.flip()
+                                    digest.update(buffer)
+                                }
+                            }
+                        }
+                    }
+                    bytesToHex(digest.digest())
+                } else {
+                    computeFileHash(entry, "MD5", context).ifEmpty { "${entry.name}_$fileSize" }
+                }
+            } catch (_: Exception) {
+                computeFileHash(entry, "MD5", context).ifEmpty { "${entry.name}_$fileSize" }
+            }
+        }
+
         return try {
             val digest = MessageDigest.getInstance("MD5")
-            val chunkSize = 4096.coerceAtMost(fileSize.toInt())
             val buffer = ByteArray(chunkSize)
 
-            RandomAccessFile(file, "r").use { raf ->
+            RandomAccessFile(entry.file, "r").use { raf ->
                 raf.seek(0)
                 val readStart = raf.read(buffer, 0, chunkSize)
                 if (readStart > 0) digest.update(buffer, 0, readStart)
@@ -513,15 +712,32 @@ object DuplicateScannerEngine {
 
             bytesToHex(digest.digest())
         } catch (_: Exception) {
-            "${file.name}_${file.length()}"
+            "${entry.name}_$fileSize"
         }
     }
 
-    private fun computeFileHash(file: File, algorithm: String): String {
+    private fun computeFileHash(entry: ScannedEntry, algorithm: String, context: Context?): String {
+        val uriStr = entry.contentUriString
+        if (uriStr != null && context != null) {
+            return try {
+                val digest = MessageDigest.getInstance(algorithm)
+                val buffer = ByteArray(65536)
+                context.contentResolver.openInputStream(Uri.parse(uriStr))?.use { input ->
+                    var bytesRead: Int
+                    while (input.read(buffer).also { bytesRead = it } != -1) {
+                        digest.update(buffer, 0, bytesRead)
+                    }
+                } ?: return ""
+                bytesToHex(digest.digest())
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
         return try {
             val digest = MessageDigest.getInstance(algorithm)
             val buffer = ByteArray(65536)
-            FileInputStream(file).use { fis ->
+            FileInputStream(entry.file).use { fis ->
                 var bytesRead: Int
                 while (fis.read(buffer).also { bytesRead = it } != -1) {
                     digest.update(buffer, 0, bytesRead)

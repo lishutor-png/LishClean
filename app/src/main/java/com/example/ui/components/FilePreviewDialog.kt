@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -84,16 +85,22 @@ fun FilePreviewDialog(
     val isImage = item.category == FileCategory.IMAGES
     val isText = item.file.extension.lowercase() in listOf("txt", "json", "xml", "csv", "log", "md", "html")
 
-    val textSnippet = remember(item.file) {
-        if (isText && item.file.exists()) {
-            try {
+    val textSnippet = remember(item.file, item.contentUriString) {
+        if (!isText) return@remember null
+        try {
+            val uriStr = item.contentUriString
+            if (uriStr != null) {
+                context.contentResolver.openInputStream(Uri.parse(uriStr))?.bufferedReader()?.useLines { lines ->
+                    lines.take(20).joinToString("\n")
+                }
+            } else if (item.file.exists()) {
                 item.file.bufferedReader().useLines { lines ->
                     lines.take(20).joinToString("\n")
                 }
-            } catch (_: Exception) {
-                "Tidak dapat membaca pratinjau teks."
-            }
-        } else null
+            } else null
+        } catch (_: Exception) {
+            "Tidak dapat membaca pratinjau teks."
+        }
     }
 
     val originalItem = remember(group) {
@@ -171,7 +178,7 @@ fun FilePreviewDialog(
             Spacer(modifier = Modifier.height(16.dp))
 
             // Visual Preview: Image / Text / Media Card
-            if (isImage && item.file.exists()) {
+            if (isImage && (item.contentUriString != null || item.file.exists())) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -183,7 +190,7 @@ fun FilePreviewDialog(
                 ) {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
-                            .data(item.file)
+                            .data(item.contentUriString?.let { Uri.parse(it) } ?: item.file)
                             .crossfade(true)
                             .build(),
                         contentDescription = item.name,
@@ -333,11 +340,12 @@ fun FilePreviewDialog(
                 OutlinedButton(
                     onClick = {
                         try {
-                            val uri = FileProvider.getUriForFile(
-                                context,
-                                "${context.packageName}.fileprovider",
-                                item.file
-                            )
+                            val uri = item.contentUriString?.let { Uri.parse(it) }
+                                ?: FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    item.file
+                                )
                             val intent = Intent(Intent.ACTION_VIEW).apply {
                                 setDataAndType(uri, "*/*")
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

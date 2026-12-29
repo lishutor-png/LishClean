@@ -15,7 +15,8 @@ data class DuplicateItem(
     val folderPath: String = file.parent ?: "",
     val folderName: String = file.parentFile?.name ?: "Root",
     val isHidden: Boolean = file.name.startsWith(".") || (file.parentFile?.name?.startsWith(".") == true),
-    val isExternalStorage: Boolean = false
+    val isExternalStorage: Boolean = false,
+    val contentUriString: String? = null
 ) {
     val formattedSize: String
         get() = formatFileSize(sizeBytes)

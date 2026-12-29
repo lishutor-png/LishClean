@@ -317,7 +317,8 @@ class DupliScanViewModel(application: Application) : AndroidViewModel(applicatio
                     scanMode = _scanMode.value,
                     includeHiddenFiles = _includeHiddenFiles.value,
                     categoryFilter = _compareCategory.value,
-                    recursive = _compareIncludeSubfolders.value
+                    recursive = _compareIncludeSubfolders.value,
+                    context = getApplication()
                 ).collect { event ->
                     when (event) {
                         is ScanProgressEvent.Status -> {
@@ -328,6 +329,10 @@ class DupliScanViewModel(application: Application) : AndroidViewModel(applicatio
                             _lastStats.value = event.stats
                             _scanStatus.value = ScanStatus.Completed(event.stats)
                             _isComparing.value = false
+                            if (event.stats.unreadableFoldersCount > 0) {
+                                val sampleName = event.stats.sampleUnreadableFolder?.let { File(it).name } ?: "folder"
+                                _userMessage.value = "${event.stats.unreadableFoldersCount} folder (contoh: $sampleName) terkunci izin Android. Aktifkan Akses Semua File atau pilih lewat SAF."
+                            }
                             repository.saveScanHistory(
                                 event.stats,
                                 "Banding: ${File(fA).name} vs ${File(fB).name}",
@@ -381,7 +386,8 @@ class DupliScanViewModel(application: Application) : AndroidViewModel(applicatio
                     includeHiddenFiles = _includeHiddenFiles.value,
                     categoryFilter = _selectedPreScanCategory.value,
                     externalStoragePaths = externalRoots,
-                    recursive = recursive
+                    recursive = recursive,
+                    context = getApplication()
                 ).collect { event ->
                     when (event) {
                         is ScanProgressEvent.Status -> {
@@ -391,6 +397,10 @@ class DupliScanViewModel(application: Application) : AndroidViewModel(applicatio
                             _duplicateGroups.value = event.groups
                             _lastStats.value = event.stats
                             _scanStatus.value = ScanStatus.Completed(event.stats)
+                            if (event.stats.unreadableFoldersCount > 0) {
+                                val sampleName = event.stats.sampleUnreadableFolder?.let { File(it).name } ?: "folder"
+                                _userMessage.value = "${event.stats.unreadableFoldersCount} folder (contoh: $sampleName) tidak bisa dibaca. Aktifkan Izin Akses Semua File atau pilih folder tersebut lewat SAF."
+                            }
                             repository.saveScanHistory(
                                 event.stats,
                                 _scanMode.value.title,

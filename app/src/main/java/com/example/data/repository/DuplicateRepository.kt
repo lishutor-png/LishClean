@@ -6,6 +6,7 @@ import com.example.data.db.ScanHistoryDao
 import com.example.data.db.ScanHistoryEntity
 import com.example.model.DuplicateItem
 import com.example.model.ScanPerformanceStats
+import com.example.scanner.SafTreeStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -47,14 +48,18 @@ class DuplicateRepository(private val context: Context) {
 
         for (item in items) {
             try {
-                if (item.file.exists()) {
-                    val size = item.sizeBytes
-                    if (item.file.delete()) {
-                        successCount++
-                        totalBytesFreed += size
-                    } else {
-                        failed.add(item.name)
-                    }
+                val size = item.sizeBytes
+                val deleted = if (item.contentUriString != null) {
+                    SafTreeStore.deleteDocument(context, item.contentUriString) ||
+                        (item.file.exists() && item.file.delete())
+                } else {
+                    item.file.exists() && item.file.delete()
+                }
+                if (deleted) {
+                    successCount++
+                    totalBytesFreed += size
+                } else {
+                    failed.add(item.name)
                 }
             } catch (e: Exception) {
                 failed.add("${item.name}: ${e.localizedMessage}")

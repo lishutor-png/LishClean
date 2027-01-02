@@ -4,6 +4,7 @@ import com.example.model.ScanMode
 import com.example.scanner.DuplicateScannerEngine
 import com.example.scanner.ScanProgressEvent
 import com.example.scanner.StorageDetector
+import com.example.scanner.VideoThumbnailLoader
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -131,5 +132,14 @@ class ExampleUnitTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test
+    fun videoDurationFormatter_formatsMmSsAndHhMmSs() {
+        assertEquals("", VideoThumbnailLoader.formatDuration(0L))
+        assertEquals("", VideoThumbnailLoader.formatDuration(-500L))
+        assertEquals("00:09", VideoThumbnailLoader.formatDuration(9_000L))
+        assertEquals("01:05", VideoThumbnailLoader.formatDuration(65_000L))
+        assertEquals("1:01:01", VideoThumbnailLoader.formatDuration(3_661_000L))
     }
 }

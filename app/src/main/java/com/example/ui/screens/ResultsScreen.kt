@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,9 +26,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SdCard
@@ -39,7 +37,6 @@ import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -65,22 +62,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.model.DuplicateGroup
 import com.example.model.DuplicateItem
 import com.example.model.FileCategory
 import com.example.ui.ResultsSortOption
 import com.example.ui.StorageLocationFilter
+import com.example.ui.components.DuplicateMediaThumbnail
 import com.example.ui.components.FilePreviewDialog
 import com.example.ui.components.SafeDeleteConfirmDialog
 import java.text.SimpleDateFormat
@@ -114,54 +109,44 @@ fun ResultsScreen(
 ) {
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var showActionsMenu by remember { mutableStateOf(false) }
+    var showStorageMenu by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
 
-    // Category count and wasted bytes map
-    val categoryStats = remember(groups) {
-        val map = mutableMapOf<FileCategory, Pair<Int, Long>>()
+    val categoryCounts = remember(groups) {
+        val map = mutableMapOf<FileCategory, Int>()
         FileCategory.entries.forEach { cat ->
-            val matchingGroups = if (cat == FileCategory.ALL) groups else groups.filter { it.category == cat }
-            val count = matchingGroups.sumOf { it.copiesCount }
-            val bytes = matchingGroups.sumOf { it.wastedBytes }
-            map[cat] = Pair(count, bytes)
+            val matching = if (cat == FileCategory.ALL) groups else groups.filter { it.category == cat }
+            map[cat] = matching.sumOf { it.copiesCount }
         }
         map
     }
 
-    // Filter by Category, Storage Location, and Search Keyword
     val filteredAndSortedGroups = remember(groups, selectedCategory, storageLocationFilter, searchQuery, sortOption) {
         var result = groups
 
-        // 1. Filter by category
         if (selectedCategory != FileCategory.ALL) {
             result = result.filter { it.category == selectedCategory }
         }
 
-        // 2. Filter by storage location (Internal vs External)
         when (storageLocationFilter) {
             StorageLocationFilter.ALL -> {}
-            StorageLocationFilter.INTERNAL -> {
-                result = result.filter { group -> group.items.any { !it.isExternalStorage } }
-            }
-            StorageLocationFilter.EXTERNAL -> {
-                result = result.filter { group -> group.items.any { it.isExternalStorage } }
-            }
+            StorageLocationFilter.INTERNAL -> result = result.filter { g -> g.items.any { !it.isExternalStorage } }
+            StorageLocationFilter.EXTERNAL -> result = result.filter { g -> g.items.any { it.isExternalStorage } }
         }
 
-        // 3. Filter by search query (file name, path, extension, or folder)
         if (searchQuery.isNotBlank()) {
             val q = searchQuery.trim().lowercase()
             result = result.filter { group ->
                 group.items.any { item ->
                     item.name.lowercase().contains(q) ||
-                    item.path.lowercase().contains(q) ||
-                    item.file.extension.lowercase().contains(q) ||
-                    item.folderName.lowercase().contains(q)
+                        item.path.lowercase().contains(q) ||
+                        item.file.extension.lowercase().contains(q) ||
+                        item.folderName.lowercase().contains(q)
                 }
             }
         }
 
-        // 4. Sort
         when (sortOption) {
             ResultsSortOption.SIZE_DESC -> result.sortedByDescending { it.fileSize }
             ResultsSortOption.COUNT_DESC -> result.sortedByDescending { it.items.size }
@@ -170,35 +155,22 @@ fun ResultsScreen(
         }
     }
 
-    val totalSelectedItems = remember(groups) {
-        groups.sumOf { it.selectedCount }
-    }
-
-    val totalSelectedBytes = remember(groups) {
-        groups.sumOf { it.selectedBytes }
-    }
-
-    val totalWastedBytes = remember(groups) {
-        groups.sumOf { it.wastedBytes }
-    }
-
-    val totalDuplicateFiles = remember(groups) {
-        groups.sumOf { it.copiesCount }
-    }
+    val totalSelectedItems = remember(groups) { groups.sumOf { it.selectedCount } }
+    val totalSelectedBytes = remember(groups) { groups.sumOf { it.selectedBytes } }
+    val totalWastedBytes = remember(groups) { groups.sumOf { it.wastedBytes } }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (groups.isEmpty()) {
-            // Empty State
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(24.dp),
+                    .padding(28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(80.dp)
+                        .size(72.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
                     contentAlignment = Alignment.Center
@@ -207,46 +179,39 @@ fun ResultsScreen(
                         imageVector = Icons.Default.Storage,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(36.dp)
                     )
                 }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    text = "Penyimpanan Bersih!",
+                    text = "Belum Ada Duplikat",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
+                    fontWeight = FontWeight.Bold
                 )
-
                 Spacer(modifier = Modifier.height(6.dp))
-
                 Text(
-                    text = "Tidak ditemukan file duplikat pada lokasi yang dipindai, atau pemindaian belum dijalankan.",
+                    text = "Tidak ada file duplikat yang ditemukan. Mulai pindai untuk memeriksa penyimpanan Anda.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    textAlign = TextAlign.Center
                 )
-
                 Spacer(modifier = Modifier.height(20.dp))
-
                 Button(
                     onClick = onNavigateBack,
                     modifier = Modifier.testTag("back_to_scan_button")
                 ) {
                     Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Jalankan Pemindaian Sekarang")
+                    Text("Mulai Pindai")
                 }
             }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Search Bar with Real-time Filtering
+                // Simplified top control bar: Search + Sort + Smart Select menu
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(start = 16.dp, end = 8.dp, top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedTextField(
@@ -257,7 +222,7 @@ fun ResultsScreen(
                             .testTag("search_duplicates_input"),
                         placeholder = {
                             Text(
-                                text = "Cari nama file, ekstensi, atau folder...",
+                                text = "Cari file atau folder...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -266,7 +231,8 @@ fun ResultsScreen(
                             Icon(
                                 imageVector = Icons.Default.Search,
                                 contentDescription = "Cari",
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
                         },
                         trailingIcon = {
@@ -280,7 +246,7 @@ fun ResultsScreen(
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.surfaceVariant,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                             focusedContainerColor = MaterialTheme.colorScheme.surface,
                             unfocusedContainerColor = MaterialTheme.colorScheme.surface
                         ),
@@ -288,26 +254,14 @@ fun ResultsScreen(
                         keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() })
                     )
 
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    // Sort Button & Dropdown
                     Box {
-                        Surface(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
-                                .clickable { showSortMenu = true }
-                                .padding(12.dp),
-                            color = MaterialTheme.colorScheme.surface
-                        ) {
+                        IconButton(onClick = { showSortMenu = true }) {
                             Icon(
                                 imageVector = Icons.Default.Sort,
                                 contentDescription = "Urutkan",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
-
                         DropdownMenu(
                             expanded = showSortMenu,
                             onDismissRequest = { showSortMenu = false }
@@ -329,23 +283,86 @@ fun ResultsScreen(
                             }
                         }
                     }
+
+                    Box {
+                        IconButton(
+                            onClick = { showActionsMenu = true },
+                            modifier = Modifier.testTag("smart_select_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Pilihan Cerdas",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showActionsMenu,
+                            onDismissRequest = { showActionsMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Simpan Tertua (Master)") },
+                                leadingIcon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    onSelectSmartKeepOldest()
+                                    showActionsMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Simpan Terbaru") },
+                                leadingIcon = { Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    onSelectSmartKeepNewest()
+                                    showActionsMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Simpan di Internal") },
+                                leadingIcon = { Icon(Icons.Default.Smartphone, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    onSelectKeepInternalDeleteExternal()
+                                    showActionsMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Simpan di Eksternal") },
+                                leadingIcon = { Icon(Icons.Default.SdCard, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    onSelectKeepExternalDeleteInternal()
+                                    showActionsMenu = false
+                                }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Pilih Semua Duplikat") },
+                                leadingIcon = { Icon(Icons.Default.SelectAll, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    onSelectAll()
+                                    showActionsMenu = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Batalkan Semua") },
+                                leadingIcon = { Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    onDeselectAll()
+                                    showActionsMenu = false
+                                }
+                            )
+                        }
+                    }
                 }
 
-                // File Type Category Filter Chips with counts & size
+                // Single horizontal category filter row
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(FileCategory.entries) { category ->
-                        val isSelected = selectedCategory == category
-                        val stats = categoryStats[category] ?: Pair(0, 0L)
-                        val copiesCount = stats.first
-                        val wasted = stats.second
-
-                        // Hide categories with 0 duplicates if not ALL
-                        if (copiesCount > 0 || category == FileCategory.ALL) {
+                        val count = categoryCounts[category] ?: 0
+                        if (count > 0 || category == FileCategory.ALL) {
+                            val isSelected = selectedCategory == category
                             FilterChip(
                                 selected = isSelected,
                                 onClick = { onCategoryChange(category) },
@@ -353,185 +370,73 @@ fun ResultsScreen(
                                     Icon(
                                         imageVector = getCategoryIcon(category),
                                         contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 },
-                                label = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(category.shortName)
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "($copiesCount)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
+                                label = { Text("${category.shortName} ($count)", fontSize = 12.sp) }
                             )
                         }
                     }
                 }
 
-                // Storage Location Filter Row (All vs Internal vs External)
-                LazyRow(
+                // Compact summary strip + storage location dropdown
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("results_summary_card"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(StorageLocationFilter.entries) { loc ->
-                        val isSelected = storageLocationFilter == loc
+                    Text(
+                        text = "${filteredAndSortedGroups.size} grup • Hemat ${DuplicateItem.formatFileSize(totalWastedBytes)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Box {
                         FilterChip(
-                            selected = isSelected,
-                            onClick = { onStorageLocationFilterChange(loc) },
+                            selected = storageLocationFilter != StorageLocationFilter.ALL,
+                            onClick = { showStorageMenu = true },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = when (loc) {
+                                    imageVector = when (storageLocationFilter) {
                                         StorageLocationFilter.ALL -> Icons.Default.Storage
                                         StorageLocationFilter.INTERNAL -> Icons.Default.Smartphone
                                         StorageLocationFilter.EXTERNAL -> Icons.Default.SdCard
                                     },
                                     contentDescription = null,
-                                    modifier = Modifier.size(15.dp),
-                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    modifier = Modifier.size(15.dp)
                                 )
                             },
-                            label = { Text(loc.title, fontSize = 11.sp) }
+                            label = {
+                                Text(
+                                    text = when (storageLocationFilter) {
+                                        StorageLocationFilter.ALL -> "Semua Lokasi"
+                                        StorageLocationFilter.INTERNAL -> "Internal"
+                                        StorageLocationFilter.EXTERNAL -> "SD / USB"
+                                    },
+                                    fontSize = 11.sp
+                                )
+                            }
                         )
-                    }
-                }
-
-                // Header Summary Card & Smart Selection Toolbar
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .testTag("results_summary_card"),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(16.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        DropdownMenu(
+                            expanded = showStorageMenu,
+                            onDismissRequest = { showStorageMenu = false }
                         ) {
-                            Column {
-                                Text(
-                                    text = "Menampilkan ${filteredAndSortedGroups.size} Grup Duplikat",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Potensi hemat total: ${DuplicateItem.formatFileSize(totalWastedBytes)} ruang",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.tertiary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = sortOption.title,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        // Smart Selection Toolbar
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item {
-                                AssistChip(
-                                    onClick = onSelectSmartKeepOldest,
-                                    label = { Text("Simpan Tertua (Master)") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.History,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
+                            StorageLocationFilter.entries.forEach { loc ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = loc.title,
+                                            fontWeight = if (storageLocationFilter == loc) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (storageLocationFilter == loc) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                         )
                                     },
-                                    modifier = Modifier.testTag("smart_keep_oldest_chip")
-                                )
-                            }
-                            item {
-                                AssistChip(
-                                    onClick = onSelectSmartKeepNewest,
-                                    label = { Text("Simpan Terbaru") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.Schedule,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("smart_keep_newest_chip")
-                                )
-                            }
-                            item {
-                                AssistChip(
-                                    onClick = onSelectKeepInternalDeleteExternal,
-                                    label = { Text("Simpan di Internal") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.Smartphone,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("smart_keep_internal_chip")
-                                )
-                            }
-                            item {
-                                AssistChip(
-                                    onClick = onSelectKeepExternalDeleteInternal,
-                                    label = { Text("Simpan di Eksternal") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.SdCard,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("smart_keep_external_chip")
-                                )
-                            }
-                            item {
-                                AssistChip(
-                                    onClick = onSelectAll,
-                                    label = { Text("Pilih Semua") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.SelectAll,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                )
-                            }
-                            item {
-                                AssistChip(
-                                    onClick = onDeselectAll,
-                                    label = { Text("Batal") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.Clear,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                    onClick = {
+                                        onStorageLocationFilterChange(loc)
+                                        showStorageMenu = false
                                     }
                                 )
                             }
@@ -539,7 +444,6 @@ fun ResultsScreen(
                     }
                 }
 
-                // If search query produces no results
                 if (filteredAndSortedGroups.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -553,29 +457,28 @@ fun ResultsScreen(
                                 imageVector = Icons.Default.Search,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(36.dp)
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Tidak ada file duplikat yang cocok",
+                                text = "Tidak ada duplikat yang cocok",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Coba ubah kata kunci pencarian atau ganti filter kategori.",
+                                text = "Ubah kata kunci atau filter kategori.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 } else {
-                    // Groups List
                     LazyColumn(
                         modifier = Modifier
                             .weight(1f)
                             .padding(horizontal = 16.dp),
-                        contentPadding = PaddingValues(bottom = 90.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 92.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(filteredAndSortedGroups, key = { it.groupKey }) { group ->
                             DuplicateGroupCard(
@@ -588,35 +491,34 @@ fun ResultsScreen(
                 }
             }
 
-            // Bottom Sticky Action Bar: Direct Safe Delete (No backup overhead)
+            // Sticky bottom delete bar
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .testTag("sticky_bottom_action_bar"),
-                tonalElevation = 8.dp,
-                shadowElevation = 8.dp,
+                tonalElevation = 6.dp,
+                shadowElevation = 6.dp,
                 color = MaterialTheme.colorScheme.surface
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
                         Text(
-                            text = "$totalSelectedItems file terpilih",
+                            text = "$totalSelectedItems terpilih",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Akan menghemat ${DuplicateItem.formatFileSize(totalSelectedBytes)}",
+                            text = "Hemat ${DuplicateItem.formatFileSize(totalSelectedBytes)}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (totalSelectedItems > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (totalSelectedItems > 0) FontWeight.SemiBold else FontWeight.Normal
+                            color = if (totalSelectedItems > 0) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
@@ -625,19 +527,16 @@ fun ResultsScreen(
                         enabled = totalSelectedItems > 0,
                         modifier = Modifier.testTag("clean_selected_button"),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error
-                        )
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                     ) {
                         Icon(imageVector = Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Hapus Terpilih")
+                        Text("Hapus")
                     }
                 }
             }
         }
 
-        // Preview Dialog Modal
         previewItem?.let { (group, item) ->
             FilePreviewDialog(
                 group = group,
@@ -647,15 +546,12 @@ fun ResultsScreen(
             )
         }
 
-        // Safe Direct Delete Confirmation Dialog (Zero memory backup overhead)
         if (showDeleteConfirmDialog) {
             SafeDeleteConfirmDialog(
                 selectedCount = totalSelectedItems,
                 selectedBytes = totalSelectedBytes,
                 onDismiss = { showDeleteConfirmDialog = false },
-                onConfirmDelete = {
-                    onDeleteSelected()
-                }
+                onConfirmDelete = { onDeleteSelected() }
             )
         }
     }
@@ -667,212 +563,141 @@ fun DuplicateGroupCard(
     onToggleSelect: (String) -> Unit,
     onPreview: (DuplicateItem) -> Unit
 ) {
-    val context = LocalContext.current
-    val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("id", "ID")) }
+    val dateFormat = remember { SimpleDateFormat("dd MMM yy", Locale("id", "ID")) }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
             .testTag("group_card_${group.groupKey}"),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        border = CardDefaults.outlinedCardBorder()
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            // Group header
+        Column(modifier = Modifier.padding(vertical = 10.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = getCategoryIcon(group.category),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = "${group.items.size} Salinan File (${group.items.firstOrNull()?.formattedSize ?: ""})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Terbuang: ${group.formattedWastedBytes}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = group.category.shortName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                Text(
+                    text = "${group.items.size} salinan • ${group.items.firstOrNull()?.formattedSize ?: ""}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Terbuang ${group.formattedWastedBytes}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
             Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-            // File items
-            group.items.forEach { item ->
+            group.items.forEachIndexed { index, item ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
                         .background(
-                            if (item.isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
+                            if (item.isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.16f)
                             else Color.Transparent
                         )
                         .clickable { onToggleSelect(item.path) }
-                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Thumbnail or Icon
-                    if (item.category == FileCategory.IMAGES && (item.contentUriString != null || item.file.exists())) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(item.contentUriString?.let { Uri.parse(it) } ?: item.file)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = item.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = getCategoryIcon(item.category),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
+                    // On-demand thumbnail (images AND videos — only rendered for duplicate candidates!)
+                    DuplicateMediaThumbnail(
+                        item = item,
+                        size = 56.dp,
+                        targetWidthPx = 240,
+                        modifier = Modifier.clickable { onPreview(item) }
+                    )
 
                     Spacer(modifier = Modifier.width(10.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = item.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = item.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             if (item.isOriginal) {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(4.dp))
                                         .background(MaterialTheme.colorScheme.tertiaryContainer)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
                                 ) {
                                     Text(
                                         text = "Master",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
+                                        fontSize = 9.sp
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.width(4.dp))
-                            // Storage location badge
                             if (item.isExternalStorage) {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0xFFCCFBF1))
-                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
                                 ) {
                                     Text(
-                                        text = "SD Card",
+                                        text = "SD",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF0F766E),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f))
-                                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "Internal",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 9.sp
                                     )
                                 }
                             }
+                            Text(
+                                text = "${item.folderName} • ${dateFormat.format(Date(item.lastModified))}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontSize = 11.sp
+                            )
                         }
-
-                        val storageTypeLabel = if (item.isExternalStorage) "Eksternal" else "Internal"
-                        Text(
-                            text = "$storageTypeLabel • ${item.folderName} • ${dateFormat.format(Date(item.lastModified))}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
 
-                    // Preview Button (Eye icon with 48dp minimum interactive component)
                     IconButton(
                         onClick = { onPreview(item) },
                         modifier = Modifier.testTag("preview_button_${item.name}")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Visibility,
-                            contentDescription = "Pratinjau File",
-                            tint = MaterialTheme.colorScheme.primary
+                            contentDescription = "Pratinjau ${item.name}",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
-                    // Checkbox for selection
                     Checkbox(
                         checked = item.isSelected,
                         onCheckedChange = { onToggleSelect(item.path) },
                         modifier = Modifier.testTag("checkbox_${item.name}")
+                    )
+                }
+
+                if (index < group.items.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 78.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
                     )
                 }
             }

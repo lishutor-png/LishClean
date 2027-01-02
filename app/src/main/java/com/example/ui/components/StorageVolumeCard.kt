@@ -73,10 +73,10 @@ fun StorageVolumeCard(
                             .clip(CircleShape)
                             .background(
                                 when (volume.storageType) {
-                                    StorageType.INTERNAL -> MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                                    StorageType.EXTERNAL_SD -> Color(0xFF0D9488).copy(alpha = 0.18f)
-                                    StorageType.USB_OTG -> Color(0xFFD97706).copy(alpha = 0.18f)
-                                    StorageType.CUSTOM -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.15f)
+                                    StorageType.INTERNAL -> MaterialTheme.colorScheme.primaryContainer
+                                    StorageType.EXTERNAL_SD -> MaterialTheme.colorScheme.secondaryContainer
+                                    StorageType.USB_OTG -> MaterialTheme.colorScheme.tertiaryContainer
+                                    StorageType.CUSTOM -> MaterialTheme.colorScheme.surfaceVariant
                                 }
                             ),
                         contentAlignment = Alignment.Center
@@ -90,12 +90,12 @@ fun StorageVolumeCard(
                             },
                             contentDescription = volume.name,
                             tint = when (volume.storageType) {
-                                StorageType.INTERNAL -> MaterialTheme.colorScheme.primary
-                                StorageType.EXTERNAL_SD -> Color(0xFF0D9488)
-                                StorageType.USB_OTG -> Color(0xFFD97706)
-                                StorageType.CUSTOM -> MaterialTheme.colorScheme.tertiary
+                                StorageType.INTERNAL -> MaterialTheme.colorScheme.onPrimaryContainer
+                                StorageType.EXTERNAL_SD -> MaterialTheme.colorScheme.onSecondaryContainer
+                                StorageType.USB_OTG -> MaterialTheme.colorScheme.onTertiaryContainer
+                                StorageType.CUSTOM -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
@@ -117,9 +117,9 @@ fun StorageVolumeCard(
                                     .background(
                                         when (volume.storageType) {
                                             StorageType.INTERNAL -> MaterialTheme.colorScheme.primaryContainer
-                                            StorageType.EXTERNAL_SD -> Color(0xFFCCFBF1)
-                                            StorageType.USB_OTG -> Color(0xFFFEF3C7)
-                                            StorageType.CUSTOM -> MaterialTheme.colorScheme.tertiaryContainer
+                                            StorageType.EXTERNAL_SD -> MaterialTheme.colorScheme.secondaryContainer
+                                            StorageType.USB_OTG -> MaterialTheme.colorScheme.tertiaryContainer
+                                            StorageType.CUSTOM -> MaterialTheme.colorScheme.surfaceVariant
                                         }
                                     )
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -134,9 +134,9 @@ fun StorageVolumeCard(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = when (volume.storageType) {
                                         StorageType.INTERNAL -> MaterialTheme.colorScheme.onPrimaryContainer
-                                        StorageType.EXTERNAL_SD -> Color(0xFF115E59)
-                                        StorageType.USB_OTG -> Color(0xFF92400E)
-                                        StorageType.CUSTOM -> MaterialTheme.colorScheme.onTertiaryContainer
+                                        StorageType.EXTERNAL_SD -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        StorageType.USB_OTG -> MaterialTheme.colorScheme.onTertiaryContainer
+                                        StorageType.CUSTOM -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 9.sp
@@ -170,8 +170,8 @@ fun StorageVolumeCard(
                     .clip(RoundedCornerShape(4.dp)),
                 color = when {
                     volume.usagePercentage > 0.9f -> MaterialTheme.colorScheme.error
-                    volume.usagePercentage > 0.75f -> Color(0xFFF59E0B)
-                    volume.storageType != StorageType.INTERNAL -> Color(0xFF0D9488)
+                    volume.usagePercentage > 0.75f -> MaterialTheme.colorScheme.tertiary
+                    volume.storageType != StorageType.INTERNAL -> MaterialTheme.colorScheme.secondary
                     else -> MaterialTheme.colorScheme.primary
                 },
                 trackColor = MaterialTheme.colorScheme.surfaceVariant

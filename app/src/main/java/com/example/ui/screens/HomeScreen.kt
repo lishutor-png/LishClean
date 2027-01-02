@@ -7,25 +7,25 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
@@ -34,10 +34,10 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -56,14 +57,18 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,17 +78,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.model.FileCategory
 import com.example.model.ScanMode
 import com.example.model.ScanStatus
@@ -124,92 +125,56 @@ fun HomeScreen(
     onNavigateToResults: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isScanning = scanStatus !is ScanStatus.Idle && scanStatus !is ScanStatus.Completed && scanStatus !is ScanStatus.Error
+    val isScanning = scanStatus !is ScanStatus.Idle &&
+        scanStatus !is ScanStatus.Completed &&
+        scanStatus !is ScanStatus.Error
     var showMultiFolderPicker by remember { mutableStateOf(false) }
+    var advancedExpanded by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Clean Flat Intro Header (no unnecessary background photo)
             item {
-                Spacer(modifier = Modifier.height(6.dp))
-                // LishClean Hero Banner
-                Card(
+                OutlinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(176.dp)
                         .testTag("hero_banner_card"),
-                    shape = RoundedCornerShape(20.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    colors = CardDefaults.outlinedCardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                    )
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Image(
-                            painter = painterResource(id = R.drawable.hero_banner),
-                            contentDescription = "LishClean Hero",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            text = "Bersihkan file duplikat dengan cepat",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color(0xFF0F172A).copy(alpha = 0.3f),
-                                            Color(0xFF0F172A).copy(alpha = 0.88f)
-                                        )
-                                    )
-                                )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Akurat untuk memori internal, SD card, dan folder .hidden",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.Bottom
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(MaterialTheme.colorScheme.primary)
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = "LISHCLEAN",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color.White,
-                                        letterSpacing = 1.sp
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Pembersih Cerdas Tanpa Beban Memori",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color(0xFF93C5FD)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Pindai Memori Internal & Eksternal",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            Text(
-                                text = "Mendeteksi berkas duplikat di penyimpanan ponsel & MicroSD/USB secara akurat",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFCBD5E1)
-                            )
-                        }
                     }
                 }
             }
 
-            // File Type Quick Filter (User Request: "Tambahkan filter pencarian berdasarkan tipe file...")
+            // Target Pemindaian Section
             item {
                 Column {
                     Row(
@@ -217,117 +182,12 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.FilterAlt,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Filter Tipe File yang Dipindai",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-
-                        if (selectedCategory != FileCategory.ALL) {
-                            Surface(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable { onSetCategory(FileCategory.ALL) }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                            ) {
-                                Text(
-                                    text = "Reset ke Semua",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(FileCategory.entries) { category ->
-                            val isSelected = selectedCategory == category
-                            Surface(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .border(
-                                        width = if (isSelected) 1.5.dp else 1.dp,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                        shape = RoundedCornerShape(12.dp)
-                                    )
-                                    .clickable { onSetCategory(category) }
-                                    .testTag("filter_chip_${category.name}"),
-                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                else MaterialTheme.colorScheme.surface,
-                                tonalElevation = 1.dp
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = getCategoryIcon(category),
-                                        contentDescription = null,
-                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column {
-                                        Text(
-                                            text = category.shortName,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = category.badgeLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontSize = 9.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Storage Volumes Section (Internal & External)
-            item {
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Storage,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Lokasi Memori yang Dipindai",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
+                        Text(
+                            text = "Target Pemindaian",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
                         IconButton(onClick = onRefreshStorage) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
@@ -337,9 +197,6 @@ fun HomeScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Target Mode Switcher: Seluruh Memori vs Folder & Subfolder Khusus
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -348,30 +205,36 @@ fun HomeScreen(
                             FilterChip(
                                 selected = scanTargetMode == ScanTargetMode.FULL_STORAGE,
                                 onClick = { onSetScanTargetMode(ScanTargetMode.FULL_STORAGE) },
-                                label = { Text("Seluruh Memori", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                                label = { Text("Seluruh Memori") },
                                 leadingIcon = {
-                                    Icon(Icons.Default.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.Storage,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 },
                                 modifier = Modifier.testTag("target_mode_full_storage")
                             )
                         }
                         item {
+                            val countSuffix = if (customFolders.isNotEmpty()) " (${customFolders.size})" else ""
                             FilterChip(
                                 selected = scanTargetMode == ScanTargetMode.CUSTOM_FOLDERS,
                                 onClick = { onSetScanTargetMode(ScanTargetMode.CUSTOM_FOLDERS) },
-                                label = {
-                                    val countLabel = if (customFolders.isNotEmpty()) " (${customFolders.size})" else ""
-                                    Text("Folder & Subfolder Khusus$countLabel", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                },
+                                label = { Text("Folder Khusus$countSuffix") },
                                 leadingIcon = {
-                                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.FolderOpen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 },
                                 modifier = Modifier.testTag("target_mode_custom_folders")
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     if (scanTargetMode == ScanTargetMode.CUSTOM_FOLDERS) {
                         CustomFoldersSection(
@@ -383,14 +246,20 @@ fun HomeScreen(
                             onToggleIncludeSubfolders = onSetScanIncludeSubfolders
                         )
                     } else {
-                        // Storage Selection Quick Chips
-                        val isAllSelected = storageVolumes.isNotEmpty() && storageVolumes.all { targetFolders.contains(it.path) }
-                        val isInternalOnly = storageVolumes.isNotEmpty() && targetFolders.all { path ->
-                            storageVolumes.find { it.path == path }?.isRemovable == false
-                        } && targetFolders.isNotEmpty() && !isAllSelected
-                        val isExternalOnly = storageVolumes.isNotEmpty() && targetFolders.all { path ->
-                            storageVolumes.find { it.path == path }?.isRemovable == true
-                        } && targetFolders.isNotEmpty() && !isAllSelected
+                        val isAllSelected = storageVolumes.isNotEmpty() &&
+                            storageVolumes.all { targetFolders.contains(it.path) }
+                        val isInternalOnly = storageVolumes.isNotEmpty() &&
+                            targetFolders.isNotEmpty() &&
+                            !isAllSelected &&
+                            targetFolders.all { path ->
+                                storageVolumes.find { it.path == path }?.isRemovable == false
+                            }
+                        val isExternalOnly = storageVolumes.isNotEmpty() &&
+                            targetFolders.isNotEmpty() &&
+                            !isAllSelected &&
+                            targetFolders.all { path ->
+                                storageVolumes.find { it.path == path }?.isRemovable == true
+                            }
 
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -400,10 +269,7 @@ fun HomeScreen(
                                 FilterChip(
                                     selected = isAllSelected,
                                     onClick = onSelectAllStorage,
-                                    label = { Text("Semua (Internal + SD)", fontSize = 12.sp) },
-                                    leadingIcon = {
-                                        Icon(Icons.Default.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    },
+                                    label = { Text("Semua") },
                                     modifier = Modifier.testTag("filter_storage_all")
                                 )
                             }
@@ -411,9 +277,13 @@ fun HomeScreen(
                                 FilterChip(
                                     selected = isInternalOnly,
                                     onClick = onSelectInternalOnly,
-                                    label = { Text("Hanya Internal", fontSize = 12.sp) },
+                                    label = { Text("Internal") },
                                     leadingIcon = {
-                                        Icon(Icons.Default.Smartphone, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.Smartphone,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     },
                                     modifier = Modifier.testTag("filter_storage_internal")
                                 )
@@ -422,26 +292,32 @@ fun HomeScreen(
                                 FilterChip(
                                     selected = isExternalOnly,
                                     onClick = onSelectExternalOnly,
-                                    label = { Text("Hanya Eksternal", fontSize = 12.sp) },
+                                    label = { Text("Eksternal") },
                                     leadingIcon = {
-                                        Icon(Icons.Default.SdCard, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.SdCard,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     },
                                     modifier = Modifier.testTag("filter_storage_external")
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
 
                         if (storageVolumes.isEmpty()) {
-                            Card(
+                            OutlinedCard(
                                 modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                             ) {
                                 Text(
-                                    text = "Memeriksa media penyimpanan internal & eksternal...",
-                                    modifier = Modifier.padding(16.dp),
-                                    style = MaterialTheme.typography.bodyMedium
+                                    text = "Memeriksa media penyimpanan...",
+                                    modifier = Modifier.padding(14.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         } else {
@@ -455,46 +331,44 @@ fun HomeScreen(
                                 }
                             }
 
-                            // Status banner if no physical external SD card is detected
                             val hasExternal = storageVolumes.any { it.isRemovable }
                             if (!hasExternal) {
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Card(
+                                OutlinedCard(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-                                    border = CardDefaults.outlinedCardBorder()
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    colors = CardDefaults.outlinedCardColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                                    )
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(12.dp),
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
                                             Icon(
                                                 imageVector = Icons.Default.SdCard,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.secondary,
-                                                modifier = Modifier.size(20.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
-                                            Column {
-                                                Text(
-                                                    text = "Kartu SD Fisik Belum Terdeteksi",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                                Text(
-                                                    text = "Pasang MicroSD/USB OTG atau gunakan simulasi uji untuk mengetes.",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    fontSize = 11.sp
-                                                )
-                                            }
+                                            Text(
+                                                text = "SD card tidak terdeteksi",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
-                                        OutlinedButton(
+                                        TextButton(
                                             onClick = onGenerateSimulatedExternal,
                                             modifier = Modifier.testTag("test_sdcard_btn")
                                         ) {
@@ -504,226 +378,247 @@ fun HomeScreen(
                                 }
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedButton(
-                            onClick = {
-                                onSetScanTargetMode(ScanTargetMode.CUSTOM_FOLDERS)
-                                showMultiFolderPicker = true
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("shortcut_custom_folders_button"),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.FolderOpen,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Ingin lebih cepat? Pilih Folder & Subfolder Khusus", fontSize = 12.sp)
-                        }
                     }
                 }
             }
 
-            // Scan Mode Selection
+            // Tipe File Section (Single compact row of chips)
             item {
-                Text(
-                    text = "Metode Pemindaian",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ScanMode.entries.forEach { mode ->
-                        val isCurrent = scanMode == mode
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .border(
-                                    width = if (isCurrent) 1.5.dp else 1.dp,
-                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                                .clickable { onSetScanMode(mode) }
-                                .testTag("scan_mode_${mode.name}"),
-                            color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-                            else MaterialTheme.colorScheme.surface,
-                            tonalElevation = 1.dp
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isCurrent) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.surfaceVariant
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (isCurrent) Icons.Default.Check else Icons.Default.Bolt,
-                                        contentDescription = null,
-                                        tint = if (isCurrent) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(12.dp))
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = mode.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = mode.accuracyTag,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = mode.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Hidden files toggle
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                ) {
+                Column {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(
-                                imageVector = if (includeHiddenFiles) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "Pindai File Tersembunyi",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "Sertakan file .nomedia dan folder sistem tersembunyi",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        Text(
+                            text = "Tipe File",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        if (selectedCategory != FileCategory.ALL) {
+                            TextButton(onClick = { onSetCategory(FileCategory.ALL) }) {
+                                Text("Reset", fontSize = 12.sp)
                             }
                         }
+                    }
 
-                        Switch(
-                            checked = includeHiddenFiles,
-                            onCheckedChange = { onToggleHiddenFiles() },
-                            modifier = Modifier.testTag("hidden_files_switch")
-                        )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(FileCategory.entries) { category ->
+                            val isSelected = selectedCategory == category
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSetCategory(category) },
+                                label = { Text(category.shortName) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = getCategoryIcon(category),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("filter_chip_${category.name}")
+                            )
+                        }
                     }
                 }
             }
 
-            // Quick Sample Data Generator Button (Instant demo & testing)
+            // Opsi Lanjutan (Collapsible for clean UI)
             item {
-                Card(
+                val hiddenLabel = if (includeHiddenFiles) "Tersembunyi ON" else "Tersembunyi OFF"
+                OutlinedCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)),
-                    border = CardDefaults.outlinedCardBorder()
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    colors = CardDefaults.outlinedCardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .clickable { advancedExpanded = !advancedExpanded }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Icon(
-                                imageVector = Icons.Default.AutoAwesome,
+                                imageVector = Icons.Default.Tune,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(20.dp)
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "File Uji Coba Demo",
+                                    text = "Opsi Lanjutan",
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Buat sampel foto & berkas duplikat untuk uji pemindaian seketika.",
+                                    text = "${scanMode.accuracyTag} • $hiddenLabel",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            Icon(
+                                imageVector = if (advancedExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (advancedExpanded) "Tutup Opsi" else "Buka Opsi",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
 
-                        OutlinedButton(
-                            onClick = onGenerateSampleData,
-                            modifier = Modifier.testTag("generate_samples_button")
-                        ) {
-                            Text("Buat & Uji")
+                        AnimatedVisibility(visible = advancedExpanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                Text(
+                                    text = "Metode Pemindaian",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+
+                                ScanMode.entries.forEach { mode ->
+                                    val isCurrent = scanMode == mode
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onSetScanMode(mode) }
+                                            .testTag("scan_mode_${mode.name}"),
+                                        color = if (isCurrent) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            RadioButton(
+                                                selected = isCurrent,
+                                                onClick = { onSetScanMode(mode) }
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${mode.title} (${mode.accuracyTag})",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = mode.description,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clickable { onToggleHiddenFiles() }
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (includeHiddenFiles) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                text = "Pindai File Tersembunyi",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Text(
+                                                text = "Sertakan folder berawalan titik (.folder)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Switch(
+                                        checked = includeHiddenFiles,
+                                        onCheckedChange = { onToggleHiddenFiles() },
+                                        modifier = Modifier.testTag("hidden_files_switch")
+                                    )
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onGenerateSampleData,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("generate_samples_button"),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Uji Demo", fontSize = 12.sp)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Main Primary Scan CTA Button
+            // Primary Scan CTA
             item {
                 val isCustomMode = scanTargetMode == ScanTargetMode.CUSTOM_FOLDERS
                 val activeCount = if (isCustomMode) customFolders.size else targetFolders.size
                 val canStart = if (isCustomMode) customFolders.isNotEmpty() else targetFolders.isNotEmpty()
                 val ctaLabel = when {
-                    isCustomMode && customFolders.isEmpty() -> "Pilih Folder Khusus Terlebih Dahulu"
-                    isCustomMode && selectedCategory == FileCategory.ALL -> "Mulai Pindai ($activeCount Folder Khusus)"
-                    isCustomMode -> "Pindai ${selectedCategory.shortName} ($activeCount Folder Khusus)"
-                    selectedCategory == FileCategory.ALL && activeCount > 0 -> "Mulai Pindai Semua Duplikat ($activeCount Memori)"
-                    selectedCategory == FileCategory.ALL -> "Mulai Pindai Semua Duplikat"
-                    activeCount > 0 -> "Pindai Duplikat: ${selectedCategory.displayName} ($activeCount Memori)"
-                    else -> "Pindai Duplikat: ${selectedCategory.displayName}"
+                    isCustomMode && customFolders.isEmpty() -> "Pilih Folder Khusus"
+                    isCustomMode && selectedCategory == FileCategory.ALL -> "Mulai Pindai ($activeCount Folder)"
+                    isCustomMode -> "Pindai ${selectedCategory.shortName} ($activeCount Folder)"
+                    selectedCategory == FileCategory.ALL && activeCount > 0 -> "Mulai Pindai Duplikat ($activeCount Memori)"
+                    selectedCategory == FileCategory.ALL -> "Mulai Pindai Duplikat"
+                    activeCount > 0 -> "Pindai ${selectedCategory.shortName} ($activeCount Memori)"
+                    else -> "Pindai ${selectedCategory.shortName}"
                 }
 
                 Button(
@@ -737,20 +632,20 @@ fun HomeScreen(
                     enabled = canStart || isCustomMode,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .height(54.dp)
                         .testTag("start_scan_button"),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary
                     ),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
                 ) {
                     Icon(
                         imageVector = if (isCustomMode && customFolders.isEmpty()) Icons.Default.FolderOpen else Icons.Default.Search,
                         contentDescription = null,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(20.dp)
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = ctaLabel,
                         style = MaterialTheme.typography.titleMedium,
@@ -760,146 +655,157 @@ fun HomeScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
 
-        // Live Scanning Progress Overlay Dialog
+        // Live Scanning Progress Overlay
         AnimatedVisibility(
             visible = isScanning,
-            modifier = Modifier.align(Alignment.Center)
+            modifier = Modifier.fillMaxSize()
         ) {
-            Card(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .clip(RoundedCornerShape(24.dp))
-                    .testTag("scanning_progress_card"),
-                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center
             ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth(0.90f)
+                        .testTag("scanning_progress_card"),
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
-                    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-                    val rotation by infiniteTransition.animateFloat(
-                        initialValue = 0f,
-                        targetValue = 360f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(2000, easing = LinearEasing),
-                            repeatMode = RepeatMode.Restart
-                        ),
-                        label = "rotation"
-                    )
-
-                    Box(contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(72.dp)
-                                .rotate(rotation),
-                            strokeWidth = 5.dp,
-                            color = MaterialTheme.colorScheme.primary
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        val infiniteTransition = rememberInfiniteTransition(label = "pulse")
+                        val rotation by infiniteTransition.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 360f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(2000, easing = LinearEasing),
+                                repeatMode = RepeatMode.Restart
+                            ),
+                            label = "rotation"
                         )
-                        Icon(
-                            imageVector = Icons.Default.Bolt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
 
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    Text(
-                        text = "LishClean Sedang Memindai...",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    when (scanStatus) {
-                        is ScanStatus.DiscoveringFiles -> {
-                            Text(
-                                text = "Menemukan: ${scanStatus.foundFilesCount} file",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = scanStatus.directory,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        is ScanStatus.GroupingBySize -> {
-                            Text(
-                                text = "Tier 1: Menyaring ${scanStatus.totalFiles} file berdasarkan kesamaan ukuran...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                        }
-                        is ScanStatus.ComputingHashes -> {
-                            val progress = if (scanStatus.totalCandidates > 0) {
-                                scanStatus.currentIndex.toFloat() / scanStatus.totalCandidates.toFloat()
-                            } else 0f
-
-                            LinearProgressIndicator(
-                                progress = { progress },
+                        Box(contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp)),
+                                    .size(64.dp)
+                                    .rotate(rotation),
+                                strokeWidth = 4.dp,
                                 color = MaterialTheme.colorScheme.primary
                             )
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            Text(
-                                text = "${scanStatus.currentIndex} / ${scanStatus.totalCandidates} file kandidat",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(28.dp)
                             )
-                            Text(
-                                text = scanStatus.currentFileName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (scanStatus.speedFilesPerSec > 0) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.Speed,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.tertiary
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "${scanStatus.speedFilesPerSec.toInt()} file/detik",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.tertiary,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Text(
+                            text = "Sedang Memindai...",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        when (scanStatus) {
+                            is ScanStatus.DiscoveringFiles -> {
+                                Text(
+                                    text = "${scanStatus.foundFilesCount} file ditemukan",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = scanStatus.directory,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            is ScanStatus.GroupingBySize -> {
+                                Text(
+                                    text = "Menyaring ${scanStatus.totalFiles} file berdasarkan ukuran...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            is ScanStatus.ComputingHashes -> {
+                                val progress = if (scanStatus.totalCandidates > 0) {
+                                    scanStatus.currentIndex.toFloat() / scanStatus.totalCandidates.toFloat()
+                                } else 0f
+
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp)),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                Text(
+                                    text = "${scanStatus.currentIndex} / ${scanStatus.totalCandidates} kandidat",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = scanStatus.currentFileName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (scanStatus.speedFilesPerSec > 0) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.Speed,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.tertiary
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "${scanStatus.speedFilesPerSec.toInt()} file/detik",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
+                            else -> {}
                         }
-                        else -> {}
-                    }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
 
-                    OutlinedButton(
-                        onClick = onCancelScan,
-                        modifier = Modifier.testTag("cancel_scan_button")
-                    ) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Batalkan Pemindaian")
+                        OutlinedButton(
+                            onClick = onCancelScan,
+                            modifier = Modifier.testTag("cancel_scan_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Batalkan")
+                        }
                     }
                 }
             }
